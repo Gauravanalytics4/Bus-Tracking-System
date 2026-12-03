@@ -2,6 +2,10 @@
 import argparse, json
 from datetime import datetime, timedelta
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from app import app, db, Route, BusStop, RouteStop, Bus, GPSLocation
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "demo" / "demo_dataset.json"

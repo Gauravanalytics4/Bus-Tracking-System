@@ -1,6 +1,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   if (window.lucide) window.lucide.createIcons();
   initCommon();
+  initContactForm();
   const page = document.querySelector(".main-map") ? "student"
     : document.querySelector(".tracking-map") ? "tracking"
     : document.querySelector(".routes-map") ? "routes"
@@ -41,6 +42,42 @@ function initCommon() {
   if (menu && nav) menu.addEventListener("click", () => {
     const open = nav.classList.toggle("open");
     menu.setAttribute("aria-expanded", String(open));
+  });
+}
+function initContactForm() {
+  const form = document.querySelector("#contactForm");
+  if (!form) return;
+  const status = document.querySelector("#contactFormStatus");
+  const submitButton = form.querySelector('button[type="submit"]');
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!form.elements.namedItem("access_key").value.trim()) {
+      status.textContent = "Contact form is not configured. Add WEB3FORMS_ACCESS_KEY to your .env file.";
+      status.className = "contact-status error";
+      return;
+    }
+    submitButton.disabled = true;
+    status.textContent = "Sending your message…";
+    status.className = "contact-status";
+    try {
+      const response = await fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+        headers: { Accept: "application/json" },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Unable to send your message.");
+      }
+      form.reset();
+      status.textContent = "Your message has been sent. Thank you!";
+      status.className = "contact-status success";
+    } catch (error) {
+      status.textContent = error.message || "Unable to send your message. Please try again.";
+      status.className = "contact-status error";
+    } finally {
+      submitButton.disabled = false;
+    }
   });
 }
 function mapIcon(type = "bus") {

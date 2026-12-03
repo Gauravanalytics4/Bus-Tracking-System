@@ -44,6 +44,7 @@ elif not secret_key:
 app.config["APP_ENV"] = APP_ENV
 app.config["DEBUG"] = APP_ENV == "development"
 app.config["SECRET_KEY"] = secret_key
+app.config["WEB3FORMS_ACCESS_KEY"] = os.getenv("WEB3FORMS_ACCESS_KEY", "").strip()
 app.config["SESSION_COOKIE_SECURE"] = APP_ENV == "production"
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"

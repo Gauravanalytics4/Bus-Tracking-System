@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/contact.css') }}">{% endblock %}
 {% block content %}
 <header class="landing-nav"><a class="brand" href="/"><span class="brand-mark"><i data-lucide="bus-front"></i></span><span>SmartBus</span></a>
 <nav><a href="#features">Features</a><a href="/routes">Routes</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
@@ -11,6 +12,28 @@
 <section class="stats-strip"><div><strong>3+</strong><span>Buses on campus</span></div><div><strong>6</strong><span>Major stops</span></div><div><strong>Live</strong><span>GPS tracking</span></div><div><strong>24/7</strong><span>System access</span></div></section>
 <section id="features" class="section"><div class="section-heading"><span>WHY SMARTBUS</span><h2>Everything you need for a smooth commute</h2></div><div class="feature-grid"><article><div class="feature-icon blue"><i data-lucide="map-pinned"></i></div><h3>Real-time tracking</h3><p>See exact bus locations with continuous GPS updates.</p></article><article><div class="feature-icon green"><i data-lucide="clock-3"></i></div><h3>Accurate ETA</h3><p>Plan your journey with estimated arrival times.</p></article><article><div class="feature-icon violet"><i data-lucide="route"></i></div><h3>Route details</h3><p>View every stop, route line and destination clearly.</p></article><article><div class="feature-icon orange"><i data-lucide="bell-ring"></i></div><h3>Smart alerts</h3><p>Stay informed about bus status and trip changes.</p></article></div></section>
 <section id="about" class="section how"><div class="section-heading"><span>HOW IT WORKS</span><h2>Your bus, just three steps away</h2></div><div class="steps"><div><b>1</b><h3>Search</h3><p>Enter your bus number or choose from available buses.</p></div><div><b>2</b><h3>Track</h3><p>View live location and complete route on the map.</p></div><div><b>3</b><h3>Arrive</h3><p>Check the next stop and estimated arrival time.</p></div></div></section>
+<section id="contact" class="contact-section section">
+  <div class="contact-copy">
+    <span class="eyebrow"><i data-lucide="message-circle"></i> CONTACT SMARTBUS</span>
+    <h2>How can we help?</h2>
+    <p>Send our team a message about routes, tracking, or your campus transport.</p>
+    <div class="brand"><span class="brand-mark"><i data-lucide="bus-front"></i></span><span>SmartBus</span></div>
+  </div>
+  <form class="contact-form" id="contactForm" action="https://api.web3forms.com/submit" method="POST">
+    <input type="hidden" name="access_key" value="{{ config.get('WEB3FORMS_ACCESS_KEY', '') }}">
+    <input type="hidden" name="subject" value="New SmartBus contact message">
+    <input type="hidden" name="from_name" value="SmartBus Contact Form">
+    <input class="contact-honeypot" type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <label for="contactName">Your name</label>
+    <input id="contactName" name="name" type="text" autocomplete="name" maxlength="120" required>
+    <label for="contactEmail">Email address</label>
+    <input id="contactEmail" name="email" type="email" autocomplete="email" maxlength="254" required>
+    <label for="contactMessage">Message</label>
+    <textarea id="contactMessage" name="message" rows="5" maxlength="5000" required></textarea>
+    <button class="btn primary" type="submit"><i data-lucide="send"></i> Send message</button>
+    <p class="contact-status" id="contactFormStatus" role="status" aria-live="polite"></p>
+  </form>
+</section>
 </main>
-<footer id="contact"><div class="brand"><span class="brand-mark"><i data-lucide="bus-front"></i></span><span>SmartBus</span></div><p>Track Your Bus. Save Your Time.</p><span>© 2026 Kashi Institute of Technology</span></footer>
+<footer><div class="brand"><span class="brand-mark"><i data-lucide="bus-front"></i></span><span>SmartBus</span></div><p>Track Your Bus. Save Your Time.</p><span>© 2026 Kashi Institute of Technology</span></footer>
 {% endblock %}
