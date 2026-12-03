@@ -43,3 +43,12 @@ The model declares a partial unique index for one running trip per bus on SQLite
 ETA follows configured route-stop order. The current GPS point is projected onto the nearest stop-to-stop polyline segment, and the next stop is selected using cumulative route progress rather than straight-line proximity to every stop. Browser GPS speed (metres/second) is converted to kilometres/hour; if unavailable, recent GPS movement, route-average speed, and a bounded fallback are used in that order. Missing or stale GPS remains unavailable. A position more than 2 km from the configured route is not used for ETA.
 
 This is an approximate stop-to-stop route-shape estimate, not turn-by-turn road routing. The polyline consists of straight segments between configured stop coordinates. An external road-routing provider is not enabled because the repository has no configured routing service or demonstrated API integration.
+
+
+## Database operations
+
+- Apply schema changes with `flask --app app db upgrade`; the app no longer creates or seeds tables on startup.
+- Existing pre-migration databases must be backed up and verified before baselining with `flask --app app db stamp 20261203_01`. Do not stamp an unverified schema.
+- New databases use `flask --app app db upgrade`.
+- SQLite backups: `python scripts/backup_database.py backups/smart_bus.sqlite`. For PostgreSQL, use `pg_dump` and test restores.
+- Synthetic demo seeding is blocked in production and creates no user accounts or passwords.
