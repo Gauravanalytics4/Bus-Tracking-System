@@ -12,7 +12,7 @@ from flask_login import LoginManager, UserMixin, login_user, logout_user, login_
 from flask_bcrypt import Bcrypt
 from flask_socketio import SocketIO, emit
 from dotenv import load_dotenv
-from math import isfinite
+from math import isfinite, radians, cos
 from sqlalchemy import Index, text
 from sqlalchemy.exc import IntegrityError
 
@@ -178,6 +178,64 @@ def haversine_km(lat1, lon1, lat2, lon2):
     dlat, dlon = radians(lat2-lat1), radians(lon2-lon1)
     a = sin(dlat/2)**2 + cos(p1)*cos(p2)*sin(dlon/2)**2
     return r * 2 * atan2(sqrt(a), sqrt(1-a))
+
+
+def route_progress_km(latitude, longitude, ordered_stops):
+    """Project GPS onto the nearest ordered stop-to-stop route segment."""
+    valid = [s for s in ordered_stops if s and s.latitude is not None and s.longitude is not None]
+    if len(valid) < 2:
+        return None
+    best, cumulative = None, 0.0
+    for i in range(len(valid) - 1):
+        a, b = valid[i], valid[i + 1]
+        segment = haversine_km(a.latitude, a.longitude, b.latitude, b.longitude)
+        if segment <= 0:
+            continue
+        mean_lat = radians((a.latitude + b.latitude + latitude) / 3.0)
+        sx, sy = 111.320 * cos(mean_lat), 110.574
+        ax, ay, bx, by = a.longitude * sx, a.latitude * sy, b.longitude * sx, b.latitude * sy
+        px, py = longitude * sx, latitude * sy
+        dx, dy = bx - ax, by - ay
+        denom = dx * dx + dy * dy
+        t = 0.0 if denom == 0 else ((px - ax) * dx + (py - ay) * dy) / denom
+        t = max(0.0, min(1.0, t))
+        qlat, qlon = a.latitude + t * (b.latitude - a.latitude), a.longitude + t * (b.longitude - a.longitude)
+        cross = haversine_km(latitude, longitude, qlat, qlon)
+        candidate = {"progress_km": cumulative + t * segment, "cross_track_km": cross, "segment_index": i}
+        if best is None or cross < best["cross_track_km"]:
+            best = candidate
+        cumulative += segment
+    return best
+
+
+def route_stop_distances(ordered_rows):
+    """Return route stops with cumulative distance from the first configured stop."""
+    result, cumulative, previous = [], 0.0, None
+    for route_stop, stop in ordered_rows:
+        if previous is not None:
+            cumulative += haversine_km(previous.latitude, previous.longitude, stop.latitude, stop.longitude)
+        result.append((route_stop, stop, cumulative))
+        previous = stop
+    return result
+
+
+def estimate_bus_speed_kmh(location, previous_location, route):
+    """Convert browser GPS metres/second and apply ordered speed fallbacks."""
+    if location.speed is not None and location.speed > 0:
+        return min(90.0, max(5.0, location.speed * 3.6)), "gps"
+    if previous_location and location.timestamp and previous_location.timestamp:
+        seconds = (location.timestamp - previous_location.timestamp).total_seconds()
+        if 5 <= seconds <= 300:
+            distance = haversine_km(previous_location.latitude, previous_location.longitude, location.latitude, location.longitude)
+            measured = distance / (seconds / 3600.0)
+            if 5 <= measured <= 90:
+                return measured, "recent_gps"
+    if route and route.distance_km and route.estimated_minutes:
+        if route.distance_km > 0 and route.estimated_minutes > 0:
+            planned = route.distance_km / (route.estimated_minutes / 60.0)
+            return min(90.0, max(5.0, planned)), "route_average"
+    return 20.0, "fallback"
+
 
 def request_data():
     """Return a dictionary payload, rejecting malformed/non-object JSON."""
@@ -379,48 +437,64 @@ def api_eta(bus_id):
     if not bus:
         return api_error('Bus not found', 404)
 
-    loc = (
+    locations = (
         GPSLocation.query.filter_by(bus_id=bus_id)
         .order_by(GPSLocation.timestamp.desc(), GPSLocation.id.desc())
-        .first()
+        .limit(2).all()
     )
-    if not loc:
+    if not locations:
         return jsonify(ok=True, unavailable=True, message='Location unavailable')
-    if not is_location_fresh(loc):
-        return jsonify(
-            ok=True,
-            unavailable=True,
-            message='Location data is stale',
-            last_seen=loc.timestamp.isoformat() + 'Z',
-        )
+    location = locations[0]
+    if not is_location_fresh(location):
+        return jsonify(ok=True, unavailable=True, message='Location data is stale',
+                       last_seen=location.timestamp.isoformat() + 'Z')
 
     route = db.session.get(Route, bus.route_id) if bus.route_id else None
-    next_stop = None
-    if route:
-        route_stops = (
-            RouteStop.query.filter_by(route_id=route.id)
-            .order_by(RouteStop.stop_order)
-            .all()
-        )
-        for route_stop in route_stops:
-            stop = db.session.get(BusStop, route_stop.stop_id)
-            if not stop:
-                continue
-            distance = haversine_km(
-                loc.latitude, loc.longitude, stop.latitude, stop.longitude
-            )
-            if next_stop is None or distance < next_stop['distance_km']:
-                next_stop = {'name': stop.name, 'distance_km': round(distance, 2)}
+    if not route:
+        return jsonify(ok=True, unavailable=True, message='No route is assigned to this bus')
 
-    speed = loc.speed if loc.speed is not None and loc.speed > 0 else 20
-    eta_minutes = (
-        round((next_stop['distance_km'] / max(speed, 5)) * 60)
-        if next_stop else None
+    route_rows = (
+        db.session.query(RouteStop, BusStop)
+        .join(BusStop, RouteStop.stop_id == BusStop.id)
+        .filter(RouteStop.route_id == route.id)
+        .order_by(RouteStop.stop_order.asc(), RouteStop.id.asc()).all()
     )
+    if len(route_rows) < 2:
+        return jsonify(ok=True, unavailable=True,
+                       message='At least two mapped stops are required to calculate route progress')
+
+    ordered_stops = [stop for _, stop in route_rows]
+    progress = route_progress_km(location.latitude, location.longitude, ordered_stops)
+    if progress is None:
+        return jsonify(ok=True, unavailable=True, message='Route geometry unavailable')
+    if progress['cross_track_km'] > 2.0:
+        return jsonify(ok=True, unavailable=True,
+                       message='Bus is too far from the configured route',
+                       cross_track_km=round(progress['cross_track_km'], 2))
+
+    stop_progress = route_stop_distances(route_rows)
+    upcoming = [row for row in stop_progress if row[2] > progress['progress_km'] + 0.05]
+    if not upcoming:
+        return jsonify(ok=True, unavailable=False, completed=True, next_stop=None,
+                       distance_to_next_stop_km=0, eta_minutes=0,
+                       message='Bus has reached the final route stop')
+
+    route_stop, stop, stop_km = upcoming[0]
+    remaining_km = max(0.0, stop_km - progress['progress_km'])
+    previous = locations[1] if len(locations) > 1 else None
+    speed_kmh, speed_source = estimate_bus_speed_kmh(location, previous, route)
+    eta_minutes = max(0, round((remaining_km / speed_kmh) * 60))
     return jsonify(
-        ok=True, unavailable=False, next_stop=next_stop,
+        ok=True, unavailable=False, completed=False,
+        next_stop={'id': stop.id, 'name': stop.name, 'order': route_stop.stop_order, 'distance_km': round(remaining_km, 2)},
+        distance_to_next_stop_km=round(remaining_km, 2),
+        route_progress_km=round(progress['progress_km'], 2),
+        cross_track_km=round(progress['cross_track_km'], 2),
+        speed_kmh=round(speed_kmh, 1), speed_source=speed_source,
         eta_minutes=eta_minutes, estimate=True,
+        routing='ordered_stop_polyline',
     )
+
 
 @app.route('/api/trips/start', methods=['POST'])
 @login_required

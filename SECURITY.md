@@ -36,3 +36,10 @@ The public read endpoints expose live bus coordinates by design. If the product 
 ## Existing database note
 
 The model declares a partial unique index for one running trip per bus on SQLite and PostgreSQL. Existing databases created before this change may need the index applied through a controlled schema migration; do not delete historical trip rows blindly. Phase 4 will introduce the project's formal migration workflow.
+
+
+## GPS tracking and ETA behavior
+
+ETA follows configured route-stop order. The current GPS point is projected onto the nearest stop-to-stop polyline segment, and the next stop is selected using cumulative route progress rather than straight-line proximity to every stop. Browser GPS speed (metres/second) is converted to kilometres/hour; if unavailable, recent GPS movement, route-average speed, and a bounded fallback are used in that order. Missing or stale GPS remains unavailable. A position more than 2 km from the configured route is not used for ETA.
+
+This is an approximate stop-to-stop route-shape estimate, not turn-by-turn road routing. The polyline consists of straight segments between configured stop coordinates. An external road-routing provider is not enabled because the repository has no configured routing service or demonstrated API integration.

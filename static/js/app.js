@@ -163,7 +163,7 @@ async function initStudent() {
     Object.values(markers).forEach((x) => m.removeLayer(x));
     markers = {};
     buses.forEach((b) => {
-      if (b.latitude && b.longitude) {
+      if (b.latitude != null && b.longitude != null) {
         markers[b.id] = L.marker([b.latitude, b.longitude], {
           icon: mapIcon("bus"),
         })
@@ -177,7 +177,7 @@ async function initStudent() {
     const b = buses.find((x) => x.id === id);
     if (!b) return;
     render();
-    if (b.latitude && b.longitude) m.flyTo([b.latitude, b.longitude], 15);
+    if (b.latitude != null && b.longitude != null) m.flyTo([b.latitude, b.longitude], 15);
     const eta = await getJSON(`/api/buses/${id}/eta`).catch(() => ({
       unavailable: true,
     }));
@@ -246,7 +246,7 @@ async function initTracking() {
     Object.values(markers).forEach((x) => m.removeLayer(x));
     markers = {};
     buses.forEach((b) => {
-      if (b.latitude && b.longitude)
+      if (b.latitude != null && b.longitude != null)
         markers[b.id] = L.marker([b.latitude, b.longitude], {
           icon: mapIcon("bus"),
         })
@@ -258,7 +258,7 @@ async function initTracking() {
     selected = id;
     const b = buses.find((x) => x.id === id);
     draw();
-    if (b?.latitude && b.longitude) m.flyTo([b.latitude, b.longitude], 15);
+    if (b?.latitude != null && b.longitude != null) m.flyTo([b.latitude, b.longitude], 15);
     const route = routes.find((r) => r.id === b.route_id);
     if (route) {
       route.stops.forEach((s) =>
@@ -280,7 +280,7 @@ async function initTracking() {
     draw();
     if (payload.bus_id === selected) {
       const b = buses.find((x) => x.id === selected);
-      if (b?.latitude) m.flyTo([b.latitude, b.longitude], 15);
+      if (b?.latitude != null && b.longitude != null) m.flyTo([b.latitude, b.longitude], 15);
     }
   });
 }
@@ -418,7 +418,7 @@ async function initAdmin() {
   const buses = await loadBuses(),
     routes = await loadRoutes();
   buses.forEach((b) => {
-    if (b.latitude && b.longitude)
+    if (b.latitude != null && b.longitude != null)
       L.marker([b.latitude, b.longitude], { icon: mapIcon("bus") })
         .addTo(m)
         .bindPopup(b.number);
