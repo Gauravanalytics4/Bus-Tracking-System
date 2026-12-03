@@ -32,7 +32,14 @@ elif not secret_key:
     secret_key = secrets.token_urlsafe(48)
 
 app.config["APP_ENV"] = APP_ENV
+app.config["DEBUG"] = APP_ENV == "development"
 app.config["SECRET_KEY"] = secret_key
+app.config["SESSION_COOKIE_SECURE"] = APP_ENV == "production"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["REMEMBER_COOKIE_SECURE"] = APP_ENV == "production"
+app.config["REMEMBER_COOKIE_HTTPONLY"] = True
+app.config["REMEMBER_COOKIE_SAMESITE"] = "Lax"
 app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
     "DATABASE_URL", "sqlite:///smart_bus.db"
 )
@@ -368,4 +375,11 @@ def seed_data():
 if __name__=='__main__':
     with app.app_context():
         db.create_all(); seed_data()
-    socketio.run(app,host='0.0.0.0',port=5000,debug=True,allow_unsafe_werkzeug=True)
+    socketio.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "5000")),
+        debug=app.config["DEBUG"],
+        # Werkzeug's development server is intentionally not permitted in production.
+        allow_unsafe_werkzeug=APP_ENV != "production",
+    )
