@@ -52,7 +52,13 @@ db = SQLAlchemy(app)
 bcrypt = Bcrypt(app)
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
-socketio = SocketIO(app, cors_allowed_origins=None)
+socket_origins = [
+    origin.strip()
+    for origin in os.getenv("SOCKETIO_CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+# None keeps Socket.IO same-origin only; configure exact trusted origins when needed.
+socketio = SocketIO(app, cors_allowed_origins=socket_origins or None)
 csrf = CSRFProtect(app)
 limiter = Limiter(
     get_remote_address,
@@ -60,6 +66,12 @@ limiter = Limiter(
     default_limits=[],
     storage_uri=os.getenv("RATELIMIT_STORAGE_URI", "memory://"),
 )
+
+@socketio.on("connect")
+def authenticate_socket_connection(auth=None):
+    """Only authenticated browser sessions may subscribe to live bus updates."""
+    if not current_user.is_authenticated:
+        return False
 
 class User(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
