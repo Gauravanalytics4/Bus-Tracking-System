@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, jsonify, flash, Response
@@ -7,11 +8,35 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_bcrypt import Bcrypt
 from flask_socketio import SocketIO, emit
+from dotenv import load_dotenv
+
+# Load local environment variables when a developer has a .env file.
+load_dotenv()
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-change-this-secret-key')
-app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'sqlite:///smart_bus.db')
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+if APP_ENV not in {"development", "testing", "production"}:
+    raise RuntimeError(
+        "APP_ENV must be one of: development, testing, production."
+    )
+
+secret_key = os.getenv("SECRET_KEY")
+if APP_ENV == "production":
+    if not secret_key or len(secret_key) < 32:
+        raise RuntimeError(
+            "A SECRET_KEY of at least 32 characters must be configured in production."
+        )
+elif not secret_key:
+    # A random per-process key keeps local development usable without a
+    # committed secret. Sessions will reset when the development server restarts.
+    secret_key = secrets.token_urlsafe(48)
+
+app.config["APP_ENV"] = APP_ENV
+app.config["SECRET_KEY"] = secret_key
+app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
+    "DATABASE_URL", "sqlite:///smart_bus.db"
+)
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db = SQLAlchemy(app)
 bcrypt = Bcrypt(app)
