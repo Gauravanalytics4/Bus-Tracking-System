@@ -1,5 +1,6 @@
 """Phase 4 database model/index tests."""
 import unittest
+from sqlalchemy import inspect
 from app import app, db, Route, RouteStop
 
 class Phase4DatabaseTests(unittest.TestCase):
@@ -15,7 +16,7 @@ class Phase4DatabaseTests(unittest.TestCase):
         self.ctx.pop()
 
     def test_route_stop_unique_constraints_exist(self):
-        names = {x.get("name") for x in db.inspect(db.engine).get_unique_constraints("route_stop")}
+        names = {x.get("name") for x in inspect(db.engine).get_unique_constraints("route_stop")}
         self.assertIn("uq_route_stop_order", names)
         self.assertIn("uq_route_stop_pair", names)
 

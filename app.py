@@ -1,8 +1,11 @@
 import os
 import secrets
+import logging
+import uuid
 from datetime import datetime, timedelta
 from functools import wraps
-from flask import Flask, render_template, request, redirect, url_for, jsonify, flash, Response
+from flask import Flask, render_template, request, redirect, url_for, jsonify, flash, Response, g
+from werkzeug.exceptions import HTTPException
 from flask_wtf.csrf import CSRFProtect
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -71,7 +74,50 @@ limiter = Limiter(
     app=app,
     default_limits=[],
     storage_uri=os.getenv("RATELIMIT_STORAGE_URI", "memory://"),
+    enabled=APP_ENV != "testing",
 )
+# Request-scoped correlation IDs and safe operational logging.
+app.logger.setLevel(logging.INFO if APP_ENV == "production" else logging.DEBUG)
+
+@app.before_request
+def assign_request_id():
+    g.request_id = str(uuid.uuid4())
+
+@app.after_request
+def add_security_and_diagnostic_headers(response):
+    response.headers["X-Request-ID"] = getattr(g, "request_id", str(uuid.uuid4()))
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(self)")
+    if APP_ENV == "production":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    app.logger.info("request_complete request_id=%s method=%s path=%s status=%s", response.headers["X-Request-ID"], request.method, request.path, response.status_code)
+    return response
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(error):
+    if isinstance(error, HTTPException):
+        status, message = error.code or 500, error.description
+    else:
+        status, message = 500, "An unexpected server error occurred."
+        app.logger.exception("request_failed request_id=%s method=%s path=%s", getattr(g, "request_id", "unknown"), request.method, request.path)
+    if request.path.startswith("/api/"):
+        return jsonify(ok=False, message=message, request_id=getattr(g, "request_id", None)), status
+    if isinstance(error, HTTPException):
+        return error
+    return "An unexpected server error occurred.", 500
+
+@app.get("/health")
+def health_check():
+    """Lightweight readiness check without exposing database internals."""
+    try:
+        db.session.execute(text("SELECT 1"))
+        return jsonify(status="ok", database="available"), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("health_check_failed request_id=%s", getattr(g, "request_id", "unknown"))
+        return jsonify(status="unavailable"), 503
 
 @socketio.on("connect")
 def authenticate_socket_connection(auth=None):
@@ -171,6 +217,8 @@ def role_required(*roles):
         @wraps(fn)
         def wrapped(*args, **kwargs):
             if not current_user.is_authenticated or current_user.role not in roles:
+                if request.path.startswith("/api/"):
+                    return jsonify(ok=False, message="You do not have permission to access this resource."), 403
                 flash('You do not have permission to access that page.', 'error')
                 return redirect(url_for('login'))
             return fn(*args, **kwargs)
@@ -627,7 +675,7 @@ def update_location():
         'speed': speed,
         'timestamp': location.timestamp.isoformat() + 'Z',
     }
-    socketio.emit('bus_location', payload, broadcast=True)
+    socketio.emit('bus_location', payload)
     return jsonify(ok=True, location_id=location.id), 201
 
 
