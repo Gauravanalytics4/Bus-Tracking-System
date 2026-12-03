@@ -35,6 +35,8 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Validate Python syntax
         run: python -m compileall -q app.py tests scripts migrations
+      - name: Validate browser JavaScript syntax
+        run: node --check static/js/app.js
       - name: Verify fresh database migration
         run: flask --app app db upgrade
       - name: Run test suite

@@ -1,471 +1,332 @@
 document.addEventListener("DOMContentLoaded", () => {
-  lucide.createIcons();
+  if (window.lucide) window.lucide.createIcons();
   initCommon();
-  const id = document.body.querySelector(".main-map")
-    ? "student"
-    : document.body.querySelector(".tracking-map")
-      ? "tracking"
-      : document.body.querySelector(".routes-map")
-        ? "routes"
-        : document.body.querySelector(".trip-map")
-          ? "driver"
-          : document.body.querySelector(".admin-map")
-            ? "admin"
-            : document.body.querySelector(".map-preview")
-              ? "home"
-              : null;
-  if (id === "home") initHome();
-  if (id === "student") initStudent();
-  if (id === "tracking") initTracking();
-  if (id === "routes") initRoutes();
-  if (id === "driver") initDriver();
-  if (id === "admin") initAdmin();
+  const page = document.querySelector(".main-map") ? "student"
+    : document.querySelector(".tracking-map") ? "tracking"
+    : document.querySelector(".routes-map") ? "routes"
+    : document.querySelector(".trip-map") ? "driver"
+    : document.querySelector(".admin-map") ? "admin"
+    : document.querySelector(".map-preview") ? "home" : null;
+  const handlers = { home: initHome, student: initStudent, tracking: initTracking,
+    routes: initRoutes, driver: initDriver, admin: initAdmin };
+  if (page) Promise.resolve(handlers[page]()).catch((error) => showToast(error.message || "Unable to load this page.", "error"));
 });
+
+function escapeHTML(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, (char) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+function showToast(message, type = "info") {
+  let region = document.querySelector("#toastRegion");
+  if (!region) {
+    region = document.createElement("div");
+    region.id = "toastRegion";
+    region.className = "toast-region";
+    region.setAttribute("role", "status");
+    region.setAttribute("aria-live", "polite");
+    document.body.appendChild(region);
+  }
+  const item = document.createElement("div");
+  item.className = "toast toast-" + type;
+  item.textContent = message;
+  region.appendChild(item);
+  window.setTimeout(() => item.remove(), 5000);
+}
 function initCommon() {
-  document.querySelectorAll(".password-toggle").forEach((b) =>
-    b.addEventListener("click", () => {
-      const i = b.closest(".field").querySelector("input");
-      i.type = i.type === "password" ? "text" : "password";
-    }),
-  );
-  const menu = document.querySelector(".menu-btn"),
-    nav = document.querySelector(".landing-nav nav");
-  if (menu && nav)
-    menu.addEventListener("click", () => nav.classList.toggle("open"));
+  document.querySelectorAll(".password-toggle").forEach((button) => button.addEventListener("click", () => {
+    const input = button.closest(".field")?.querySelector("input");
+    if (input) input.type = input.type === "password" ? "text" : "password";
+  }));
+  const menu = document.querySelector(".menu-btn"), nav = document.querySelector(".landing-nav nav");
+  if (menu && nav) menu.addEventListener("click", () => {
+    const open = nav.classList.toggle("open");
+    menu.setAttribute("aria-expanded", String(open));
+  });
 }
 function mapIcon(type = "bus") {
-  const svg = type === "bus" ? '<i data-lucide="bus-front"></i>' : null;
-  return L.divIcon({
-    className: type === "bus" ? "leaflet-div-icon bus-marker" : "",
-    html: svg
-      ? `<div class="marker-bus">${svg}</div>`
-      : '<div class="marker-stop"></div>',
-    iconSize: type === "bus" ? [38, 38] : [18, 18],
-    iconAnchor: type === "bus" ? [19, 38] : [9, 9],
-  });
+  const bus = type === "bus";
+  return L.divIcon({ className: bus ? "leaflet-div-icon bus-marker" : "",
+    html: bus ? '<div class="marker-bus"><i data-lucide="bus-front"></i></div>' : '<div class="marker-stop"></div>',
+    iconSize: bus ? [38, 38] : [18, 18], iconAnchor: bus ? [19, 38] : [9, 9] });
 }
 function baseMap(id, center = [25.2878, 82.996]) {
-  if (typeof L === "undefined")
-    throw new Error("Leaflet failed to load. Check your internet connection.");
-
+  if (typeof L === "undefined") throw new Error("The map library could not load. Check your internet connection.");
   const container = document.getElementById(id);
-  if (container) container.classList.add("map-loading-fallback");
-
-  const m = L.map(id, {
-    zoomControl: true,
-    preferCanvas: true,
-  }).setView(center, 13);
-
-  const providers = [
-    {
-      url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-      attribution: "&copy; OpenStreetMap contributors",
-    },
-    {
-      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-      attribution: "&copy; Esri, OpenStreetMap contributors",
-    },
+  const map = L.map(id, { zoomControl: true, preferCanvas: true }).setView(center, 13);
+  const sources = [
+    { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", attribution: "&copy; OpenStreetMap contributors" },
+    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", attribution: "&copy; Esri, OpenStreetMap contributors" }
   ];
-
-  let providerIndex = 0;
-  let tileErrors = 0;
-  let tiles = L.tileLayer(providers[0].url, {
-    maxZoom: 20,
-    attribution: providers[0].attribution,
-  }).addTo(m);
-
-  tiles.on("load", () => {
-    if (container) container.classList.remove("map-loading-fallback");
-  });
-
+  let sourceIndex = 0, errors = 0;
+  let tiles = L.tileLayer(sources[0].url, { maxZoom: 19, attribution: sources[0].attribution }).addTo(map);
+  tiles.on("load", () => container?.classList.remove("map-loading-fallback"));
   tiles.on("tileerror", () => {
-    tileErrors += 1;
-    if (tileErrors >= 3 && providerIndex < providers.length - 1) {
-      providerIndex += 1;
-      tileErrors = 0;
-      m.removeLayer(tiles);
-      tiles = L.tileLayer(providers[providerIndex].url, {
-        maxZoom: 20,
-        attribution: providers[providerIndex].attribution,
-      }).addTo(m);
+    errors += 1;
+    if (errors >= 3 && sourceIndex < sources.length - 1) {
+      sourceIndex += 1; errors = 0; map.removeLayer(tiles);
+      tiles = L.tileLayer(sources[sourceIndex].url, { maxZoom: 19, attribution: sources[sourceIndex].attribution }).addTo(map);
     }
   });
-
-  window.setTimeout(() => m.invalidateSize(true), 100);
-  window.setTimeout(() => m.invalidateSize(true), 500);
-  window.addEventListener("resize", () => m.invalidateSize(false));
-  return m;
+  if (container) container.classList.add("map-loading-fallback");
+  window.setTimeout(() => map.invalidateSize(true), 150);
+  window.addEventListener("resize", () => map.invalidateSize(false), { passive: true });
+  return map;
 }
-async function getJSON(url, options) {
-  const r = await fetch(url, options);
-  const d = await r.json();
-  if (!r.ok) throw new Error(d.message || "Request failed");
-  return d;
+async function getJSON(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const token = document.querySelector('meta[name="csrf-token"]')?.content;
+  if (token && !headers.has("X-CSRFToken")) headers.set("X-CSRFToken", token);
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
+  const contentType = response.headers.get("content-type") || "";
+  const data = contentType.includes("application/json") ? await response.json() : {};
+  if (!response.ok) throw new Error(data.message || ("Request failed (" + response.status + ")"));
+  return data;
 }
-async function loadBuses() {
-  return getJSON("/api/buses");
+async function loadBuses() { return getJSON("/api/buses"); }
+async function loadRoutes() { return getJSON("/api/routes"); }
+function addBusMarker(map, bus, markers) {
+  if (bus.latitude == null || bus.longitude == null) return;
+  const point = [bus.latitude, bus.longitude];
+  const popup = "<b>" + escapeHTML(bus.number) + "</b><br>" + escapeHTML(bus.status);
+  if (markers[bus.id]) {
+    markers[bus.id].setLatLng(point).setPopupContent(popup);
+  } else {
+    markers[bus.id] = L.marker(point, { icon: mapIcon("bus"), title: bus.number, alt: "Bus " + bus.number })
+      .addTo(map).bindPopup(popup);
+  }
 }
-async function loadRoutes() {
-  return getJSON("/api/routes");
+function removeMissingMarkers(map, markers, buses) {
+  const ids = new Set(buses.map((bus) => String(bus.id)));
+  Object.keys(markers).forEach((id) => {
+    if (!ids.has(id)) { map.removeLayer(markers[id]); delete markers[id]; }
+  });
+}
+function addRouteToLayer(route, layer) {
+  layer.clearLayers();
+  if (!route || !Array.isArray(route.stops) || route.stops.length === 0) return;
+  const points = route.stops.map((stop) => [stop.latitude, stop.longitude]);
+  route.stops.forEach((stop) => L.marker([stop.latitude, stop.longitude], {
+    icon: mapIcon("stop"), title: stop.name, alt: "Stop " + stop.name
+  }).bindPopup(escapeHTML(stop.name)).addTo(layer));
+  if (points.length > 1) L.polyline(points, { color: "#2588e8", weight: 5, opacity: .8 }).addTo(layer);
 }
 function initHome() {
-  const m = baseMap("homeMap", [25.2878, 82.996]);
-  m.scrollWheelZoom.disable();
-  fetch("/api/buses")
-    .then((r) => r.json())
-    .then((buses) => {
-      const b = buses.find((x) => x.latitude && x.longitude) || {
-        latitude: 25.2878,
-        longitude: 82.996,
-        number: "BUS-101",
-      };
-      L.marker([b.latitude, b.longitude], { icon: mapIcon("bus") }).addTo(m);
-      m.setView([b.latitude, b.longitude], 14);
-    });
-  const form = document.querySelector("#heroSearch");
-  form?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const q = document.querySelector("#heroBusNumber").value.trim();
-    location.href = q.includes("BUS") ? "/tracking" : "/tracking";
+  const map = baseMap("homeMap", [25.2878, 82.996]);
+  map.scrollWheelZoom.disable();
+  loadBuses().then((buses) => {
+    const bus = buses.find((item) => item.latitude != null && item.longitude != null);
+    if (bus) {
+      L.marker([bus.latitude, bus.longitude], { icon: mapIcon("bus"), title: bus.number }).addTo(map);
+      map.setView([bus.latitude, bus.longitude], 14);
+      const preview = document.querySelector("#previewBus");
+      if (preview) preview.textContent = bus.number;
+    }
+  }).catch(() => showToast("Live bus preview is temporarily unavailable."));
+  document.querySelector("#heroSearch")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const query = document.querySelector("#heroBusNumber")?.value.trim();
+    window.location.href = "/tracking" + (query ? "?bus=" + encodeURIComponent(query) : "");
   });
 }
 async function initStudent() {
-  const m = baseMap("studentMap");
-  let buses = [],
-    selected = null,
-    markers = {};
-  const list = document.querySelector("#busList"),
-    search = document.querySelector("#studentBusSearch");
+  const map = baseMap("studentMap"), markers = {}, routeLayer = L.layerGroup().addTo(map);
+  let buses = [], selected = null, routes = [];
+  const list = document.querySelector("#busList"), search = document.querySelector("#studentBusSearch");
   async function refresh() {
     buses = await loadBuses();
-    render();
-  }
-  function render() {
-    const q = (search?.value || "").toUpperCase();
-    const filtered = buses.filter(
-      (b) => b.number.includes(q) || b.name?.toUpper.includes(q),
-    );
-    document.querySelector("#busCount").textContent =
-      `${filtered.length} bus${filtered.length === 1 ? "" : "es"}`;
-    list.innerHTML =
-      filtered
-        .map(
-          (b) =>
-            `<div class="bus-item ${selected === b.id ? "active" : ""}" data-id="${b.id}"><div class="bus-item-icon"><i data-lucide="bus-front"></i></div><div class="bus-item-info"><b>${b.number}</b><small>${b.route_name}</small></div><span class="bus-item-status">${b.status === "running" ? "LIVE" : "OFFLINE"}</span></div>`,
-        )
-        .join("") || '<p class="muted">No buses found</p>';
-    lucide.createIcons();
-    list
-      .querySelectorAll(".bus-item")
-      .forEach((el) =>
-        el.addEventListener("click", () => selectBus(Number(el.dataset.id))),
-      );
-    Object.values(markers).forEach((x) => m.removeLayer(x));
-    markers = {};
-    buses.forEach((b) => {
-      if (b.latitude != null && b.longitude != null) {
-        markers[b.id] = L.marker([b.latitude, b.longitude], {
-          icon: mapIcon("bus"),
-        })
-          .addTo(m)
-          .bindPopup(`<b>${b.number}</b><br>${b.status}`);
-      }
-    });
+    const filtered = buses.filter((bus) => (bus.number || "").toUpperCase().includes((search?.value || "").trim().toUpperCase())
+      || (bus.name || "").toUpperCase().includes((search?.value || "").trim().toUpperCase()));
+    document.querySelector("#busCount").textContent = filtered.length + " bus" + (filtered.length === 1 ? "" : "es");
+    list.innerHTML = filtered.map((bus) =>
+      '<button type="button" class="bus-item ' + (selected === bus.id ? "active" : "") + '" data-id="' + Number(bus.id) + '">' +
+      '<span class="bus-item-icon"><i data-lucide="bus-front"></i></span><span class="bus-item-info"><b>' + escapeHTML(bus.number) +
+      '</b><small>' + escapeHTML(bus.route_name) + '</small></span><span class="bus-item-status ' + (bus.location_fresh ? "fresh" : "stale") + '">' +
+      (bus.location_fresh ? "LIVE" : "STALE") + '</span></button>').join("") || '<p class="muted">No buses match your search.</p>';
+    window.lucide?.createIcons();
+    list.querySelectorAll(".bus-item").forEach((element) => element.addEventListener("click", () => selectBus(Number(element.dataset.id))));
+    buses.forEach((bus) => addBusMarker(map, bus, markers));
+    removeMissingMarkers(map, markers, buses);
   }
   async function selectBus(id) {
     selected = id;
-    const b = buses.find((x) => x.id === id);
-    if (!b) return;
-    render();
-    if (b.latitude != null && b.longitude != null) m.flyTo([b.latitude, b.longitude], 15);
-    const eta = await getJSON(`/api/buses/${id}/eta`).catch(() => ({
-      unavailable: true,
-    }));
-    const detail = document.querySelector("#busDetail");
-    detail.innerHTML = `<div class="detail-top"><div><span class="status-chip ${b.status}">${b.status === "running" ? "Live tracking" : "Location unavailable"}</span><h3>${b.number}</h3><small class="muted">${b.route_name}</small></div></div><div class="detail-grid"><div><span>Next stop</span><strong>${eta.next_stop?.name || "Unavailable"}</strong></div><div><span>Distance</span><strong>${eta.next_stop ? eta.next_stop.distance_km + " km" : "—"}</strong></div><div><span>Est. arrival</span><strong>${eta.eta_minutes != null ? eta.eta_minutes + " min" : "—"}</strong></div></div>`;
-    if (b.route_id) drawSelectedRoute(b.route_id, m);
-  }
-  async function drawSelectedRoute(routeId, m) {
-    const routes = await loadRoutes(),
-      route = routes.find((r) => r.id === routeId);
-    if (!route) return;
-    route.stops.forEach((s) =>
-      L.marker([s.latitude, s.longitude], {
-        icon: mapIcon("stop"),
-        title: s.name,
-      })
-        .addTo(m)
-        .bindPopup(s.name),
-    );
-    if (route.stops.length > 1)
-      L.polyline(
-        route.stops.map((s) => [s.latitude, s.longitude]),
-        { color: "#2588e8", weight: 5, opacity: 0.8 },
-      ).addTo(m);
-  }
-  search?.addEventListener("input", render);
-  document.querySelector("#clearSearch")?.addEventListener("click", () => {
-    search.value = "";
-    render();
-  });
-  document.querySelector("#locateMe")?.addEventListener("click", () =>
-    navigator.geolocation?.getCurrentPosition(
-      (p) => m.flyTo([p.coords.latitude, p.coords.longitude], 14),
-      () => alert("Location unavailable"),
-    ),
-  );
-  await refresh();
-  if (buses[0]) selectBus(buses[0].id);
-  const socket = io();
-  socket.on("bus_location", async () => {
+    const bus = buses.find((item) => item.id === id);
+    if (!bus) return;
     await refresh();
-    if (selected) selectBus(selected);
+    if (bus.latitude != null && bus.longitude != null) map.flyTo([bus.latitude, bus.longitude], 15);
+    routes = routes.length ? routes : await loadRoutes();
+    const route = routes.find((item) => item.id === bus.route_id);
+    addRouteToLayer(route, routeLayer);
+    const eta = await getJSON("/api/buses/" + id + "/eta").catch((error) => ({ unavailable: true, message: error.message }));
+    const detail = document.querySelector("#busDetail");
+    const status = bus.location_fresh ? "Live tracking" : "Location is stale or unavailable";
+    detail.innerHTML = '<div class="detail-top"><div><span class="status-chip ' + (bus.location_fresh ? "running" : "offline") + '">' + status +
+      '</span><h3>' + escapeHTML(bus.number) + '</h3><small class="muted">' + escapeHTML(bus.route_name) + '</small></div></div>' +
+      '<div class="detail-grid"><div><span>Next stop</span><strong>' + escapeHTML(eta.next_stop?.name || "Unavailable") +
+      '</strong></div><div><span>Distance</span><strong>' + (eta.distance_to_next_stop_km != null ? escapeHTML(eta.distance_to_next_stop_km) + " km" : "—") +
+      '</strong></div><div><span>Est. arrival</span><strong>' + (eta.eta_minutes != null ? escapeHTML(eta.eta_minutes) + " min" : "—") + '</strong></div></div>' +
+      '<p class="muted detail-note">' + escapeHTML(eta.message || (bus.last_seen ? "Last update: " + bus.last_seen : "No GPS update received yet.")) + '</p>';
+  }
+  search?.addEventListener("input", refresh);
+  document.querySelector("#clearSearch")?.addEventListener("click", () => { search.value = ""; refresh(); });
+  document.querySelector("#locateMe")?.addEventListener("click", () => {
+    if (!navigator.geolocation) return showToast("Location is not supported by this browser.", "error");
+    navigator.geolocation.getCurrentPosition((position) => map.flyTo([position.coords.latitude, position.coords.longitude], 15),
+      () => showToast("Your location could not be accessed. Check browser permission and HTTPS.", "error"),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   });
-  setInterval(refresh, 15000);
+  await refresh();
+  if (buses[0]) await selectBus(buses.find((bus) => bus.number === new URLSearchParams(location.search).get("bus"))?.id || buses[0].id);
+  const socket = window.io ? io() : null;
+  socket?.on("bus_location", async (payload) => {
+    await refresh();
+    if (selected && payload?.bus_id === selected) await selectBus(selected);
+  });
+  window.setInterval(() => refresh().catch(() => showToast("Bus list refresh failed. Retrying automatically.")), 15000);
 }
 async function initTracking() {
-  const m = baseMap("trackingMap");
-  let buses = await loadBuses(),
-    routes = await loadRoutes(),
-    selected = null,
-    markers = {};
+  const map = baseMap("trackingMap"), markers = {}, routeLayer = L.layerGroup().addTo(map);
+  let buses = await loadBuses(), routes = await loadRoutes(), selected = null;
   const list = document.querySelector("#trackingBusList");
-  function draw() {
-    list.innerHTML = buses
-      .map(
-        (b) =>
-          `<div class="bus-item ${selected === b.id ? "active" : ""}" data-id="${b.id}"><div class="bus-item-icon"><i data-lucide="bus-front"></i></div><div class="bus-item-info"><b>${b.number}</b><small>${b.status === "running" ? "Live location" : "Location unavailable"}</small></div></div>`,
-      )
-      .join("");
-    lucide.createIcons();
-    list
-      .querySelectorAll(".bus-item")
-      .forEach((el) =>
-        el.addEventListener("click", () => selectBus(Number(el.dataset.id))),
-      );
-    Object.values(markers).forEach((x) => m.removeLayer(x));
-    markers = {};
-    buses.forEach((b) => {
-      if (b.latitude != null && b.longitude != null)
-        markers[b.id] = L.marker([b.latitude, b.longitude], {
-          icon: mapIcon("bus"),
-        })
-          .addTo(m)
-          .bindPopup(`<b>${b.number}</b>`);
-    });
+  function drawList() {
+    list.innerHTML = buses.map((bus) => '<button type="button" class="bus-item ' + (selected === bus.id ? "active" : "") +
+      '" data-id="' + Number(bus.id) + '"><span class="bus-item-icon"><i data-lucide="bus-front"></i></span><span class="bus-item-info"><b>' +
+      escapeHTML(bus.number) + '</b><small>' + (bus.location_fresh ? "Live location" : "Last location unavailable") + '</small></span></button>').join("") ||
+      '<p class="muted">No buses are registered yet.</p>';
+    window.lucide?.createIcons();
+    list.querySelectorAll(".bus-item").forEach((element) => element.addEventListener("click", () => selectBus(Number(element.dataset.id))));
+    buses.forEach((bus) => addBusMarker(map, bus, markers));
+    removeMissingMarkers(map, markers, buses);
   }
   async function selectBus(id) {
-    selected = id;
-    const b = buses.find((x) => x.id === id);
-    draw();
-    if (b?.latitude != null && b.longitude != null) m.flyTo([b.latitude, b.longitude], 15);
-    const route = routes.find((r) => r.id === b.route_id);
-    if (route) {
-      route.stops.forEach((s) =>
-        L.marker([s.latitude, s.longitude], { icon: mapIcon("stop") })
-          .addTo(m)
-          .bindPopup(s.name),
-      );
-      L.polyline(
-        route.stops.map((s) => [s.latitude, s.longitude]),
-        { color: "#2588e8", weight: 5 },
-      ).addTo(m);
-    }
+    selected = id; drawList();
+    const bus = buses.find((item) => item.id === id);
+    if (!bus) return;
+    if (bus.latitude != null && bus.longitude != null) map.flyTo([bus.latitude, bus.longitude], 15);
+    addRouteToLayer(routes.find((route) => route.id === bus.route_id), routeLayer);
   }
-  draw();
-  if (buses[0]) selectBus(buses[0].id);
-  const socket = io();
-  socket.on("bus_location", async (payload) => {
-    buses = await loadBuses();
-    draw();
-    if (payload.bus_id === selected) {
-      const b = buses.find((x) => x.id === selected);
-      if (b?.latitude != null && b.longitude != null) m.flyTo([b.latitude, b.longitude], 15);
-    }
+  async function refresh() { buses = await loadBuses(); drawList(); }
+  drawList();
+  const requested = new URLSearchParams(location.search).get("bus");
+  const initial = buses.find((bus) => bus.number.toUpperCase() === (requested || "").toUpperCase()) || buses[0];
+  if (initial) await selectBus(initial.id);
+  const socket = window.io ? io() : null;
+  socket?.on("bus_location", async (payload) => {
+    await refresh();
+    if (selected && payload?.bus_id === selected) await selectBus(selected);
   });
+  window.setInterval(() => refresh().catch(() => showToast("Live bus list could not refresh.", "error")), 15000);
 }
 async function initRoutes() {
-  const m = baseMap("routesMap"),
-    routes = await loadRoutes(),
-    cards = document.querySelector("#routeCards");
-  let selected = null,
-    routeLayer = L.layerGroup().addTo(m);
+  const map = baseMap("routesMap"), routes = await loadRoutes(), cards = document.querySelector("#routeCards");
+  const layer = L.layerGroup().addTo(map);
   function select(route) {
-    selected = route.id;
-    routeLayer.clearLayers();
-    cards
-      .querySelectorAll(".route-card")
-      .forEach((x) =>
-        x.classList.toggle("active", Number(x.dataset.id) === selected),
-      );
-    if (!route.stops.length) return;
-    const points = route.stops.map((s) => [s.latitude, s.longitude]);
-    route.stops.forEach((s) =>
-      L.marker(points[route.stops.indexOf(s)], { icon: mapIcon("stop") })
-        .bindPopup(s.name)
-        .addTo(routeLayer),
-    );
-    L.polyline(points, { color: "#2588e8", weight: 6 }).addTo(routeLayer);
-    m.fitBounds(points, { padding: [30, 30] });
+    cards.querySelectorAll(".route-card").forEach((card) => card.classList.toggle("active", Number(card.dataset.id) === route.id));
+    addRouteToLayer(route, layer);
+    if (route.stops.length) map.fitBounds(route.stops.map((stop) => [stop.latitude, stop.longitude]), { padding: [30, 30] });
   }
-  cards.innerHTML =
-    routes
-      .map(
-        (r) =>
-          `<article class="route-card" data-id="${r.id}"><span class="muted">ROUTE ${r.id}</span><h3>${r.name}</h3><p>${r.start} → ${r.destination}</p><p>${r.distance_km} km · ${r.estimated_minutes} min</p></article>`,
-      )
-      .join("") || "<p>No routes available</p>";
-  cards
-    .querySelectorAll(".route-card")
-    .forEach((el) =>
-      el.addEventListener("click", () =>
-        select(routes.find((r) => r.id === Number(el.dataset.id))),
-      ),
-    );
+  cards.innerHTML = routes.map((route) => '<button type="button" class="route-card" data-id="' + Number(route.id) + '"><span class="muted">ROUTE ' +
+    Number(route.id) + '</span><h3>' + escapeHTML(route.name) + '</h3><p>' + escapeHTML(route.start) + ' → ' + escapeHTML(route.destination) +
+    '</p><p>' + escapeHTML(route.distance_km) + ' km · ' + escapeHTML(route.estimated_minutes) + ' min</p></button>').join("") ||
+    '<p class="muted">No routes are available yet.</p>';
+  cards.querySelectorAll(".route-card").forEach((card) => card.addEventListener("click", () => {
+    const route = routes.find((item) => item.id === Number(card.dataset.id));
+    if (route) select(route);
+  }));
   if (routes[0]) select(routes[0]);
 }
 function initDriver() {
-  const m = baseMap("driverMap");
-  let watchId = null;
-  const busId = window.assignedBusId,
-    start = document.querySelector("#startTracking"),
-    stop = document.querySelector("#stopTracking");
-  async function startTrip() {
-    if (!busId) return alert("No bus is assigned");
-    if (!navigator.geolocation) {
-      gpsError("Geolocation is not supported");
-      return;
-    }
-    try {
-      await getJSON("/api/trips/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bus_id: busId }),
-      });
-      document.querySelector("#tripStatusBadge").textContent = "Running";
-      watchId = navigator.geolocation.watchPosition(sendLocation, gpsError, {
-        enableHighAccuracy: true,
-        maximumAge: 3000,
-        timeout: 15000,
-      });
-    } catch (e) {
-      gpsError(e.message);
-    }
-  }
-  async function sendLocation(pos) {
-    const data = {
-      bus_id: busId,
-      latitude: pos.coords.latitude,
-      longitude: pos.coords.longitude,
-      accuracy: pos.coords.accuracy,
-      speed: pos.coords.speed,
-    };
-    document.querySelector("#latitude").textContent = data.latitude.toFixed(6);
-    document.querySelector("#longitude").textContent =
-      data.longitude.toFixed(6);
-    document.querySelector("#accuracy").textContent =
-      Math.round(data.accuracy) + " m";
-    document.querySelector("#gpsConnection").textContent = "Connected";
-    document.querySelector("#gpsTopStatus").textContent = "GPS Live";
-    document.querySelector("#gpsTime").textContent =
-      "Updated " + new Date().toLocaleTimeString();
-    document.querySelector("#gpsMessage").textContent =
-      "Location updates are being sent automatically.";
-    m.flyTo([data.latitude, data.longitude], 15);
-    if (!window.driverMarker)
-      window.driverMarker = L.marker([data.latitude, data.longitude], {
-        icon: mapIcon("bus"),
-      }).addTo(m);
-    else window.driverMarker.setLatLng([data.latitude, data.longitude]);
-    try {
-      await getJSON("/api/location", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-    } catch (e) {
-      gpsError(e.message);
-    }
+  const map = baseMap("driverMap"), busId = window.assignedBusId;
+  let watchId = null, tripRunning = document.querySelector("#tripStatusBadge")?.textContent.trim().toLowerCase() === "running";
+  const start = document.querySelector("#startTracking"), stop = document.querySelector("#stopTracking");
+  function setStatus(top, connection, message) {
+    document.querySelector("#gpsTopStatus").textContent = top;
+    document.querySelector("#gpsConnection").textContent = connection;
+    document.querySelector("#gpsMessage").textContent = message;
   }
   function gpsError(error) {
-    const msg =
-      typeof error === "string"
-        ? error
-        : error.message || "GPS location unavailable";
-    document.querySelector("#gpsConnection").textContent =
-      "Location unavailable";
-    document.querySelector("#gpsMessage").textContent = msg;
-    document.querySelector("#gpsTopStatus").textContent = "GPS unavailable";
+    const messages = { 1: "Location permission was denied. Allow location access in browser settings.",
+      2: "Your device could not determine its location. Move to an area with better GPS reception.",
+      3: "The location request timed out. The browser will retry on the next update." };
+    const message = typeof error === "string" ? error : messages[error.code] || error.message || "GPS location unavailable.";
+    setStatus("GPS unavailable", "Location unavailable", message);
+    showToast(message, "error");
+  }
+  async function sendLocation(position) {
+    const coords = position.coords;
+    const data = { bus_id: busId, latitude: coords.latitude, longitude: coords.longitude,
+      accuracy: coords.accuracy, speed: coords.speed };
+    document.querySelector("#latitude").textContent = data.latitude.toFixed(6);
+    document.querySelector("#longitude").textContent = data.longitude.toFixed(6);
+    document.querySelector("#accuracy").textContent = Math.round(data.accuracy) + " m";
+    document.querySelector("#gpsTime").textContent = "Updated " + new Date(position.timestamp).toLocaleTimeString();
+    if (!window.driverMarker) window.driverMarker = L.marker([data.latitude, data.longitude], { icon: mapIcon("bus") }).addTo(map);
+    else window.driverMarker.setLatLng([data.latitude, data.longitude]);
+    map.setView([data.latitude, data.longitude], Math.max(map.getZoom(), 15));
+    try {
+      await getJSON("/api/location", { method: "POST", body: JSON.stringify(data) });
+      setStatus("GPS live", "Connected", "Location updates are being sent while this trip is active.");
+    } catch (error) { setStatus("GPS sync error", "Device location available", error.message); showToast(error.message, "error"); }
+  }
+  async function startTrip() {
+    if (!busId) return showToast("No bus is assigned to this driver account.", "error");
+    if (!navigator.geolocation) return gpsError("This browser does not support GPS location.");
+    if (!window.isSecureContext && location.hostname !== "localhost") return gpsError("GPS requires HTTPS, or localhost during development.");
+    start.disabled = true;
+    try {
+      await getJSON("/api/trips/start", { method: "POST", body: JSON.stringify({ bus_id: busId }) });
+      tripRunning = true;
+      document.querySelector("#tripStatusBadge").textContent = "Running";
+      watchId = navigator.geolocation.watchPosition(sendLocation, gpsError, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+      setStatus("Waiting for GPS", "Requesting location", "Allow location access when your browser asks.");
+      stop.disabled = false;
+    } catch (error) { showToast(error.message, "error"); start.disabled = false; }
   }
   async function stopTrip() {
-    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    if (watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
     watchId = null;
-    if (busId)
-      await getJSON("/api/trips/stop", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bus_id: busId }),
-      }).catch(() => {});
-    document.querySelector("#tripStatusBadge").textContent = "Completed";
-    document.querySelector("#gpsConnection").textContent = "Disconnected";
-    document.querySelector("#gpsTopStatus").textContent = "GPS stopped";
+    try {
+      if (busId && tripRunning) await getJSON("/api/trips/stop", { method: "POST", body: JSON.stringify({ bus_id: busId }) });
+      tripRunning = false;
+      document.querySelector("#tripStatusBadge").textContent = "Completed";
+      setStatus("GPS stopped", "Disconnected", "Trip ended. No more location updates will be sent.");
+      start.disabled = false; stop.disabled = true;
+    } catch (error) { showToast(error.message, "error"); }
+  }
+  start.disabled = !busId || tripRunning;
+  stop.disabled = !busId || !tripRunning;
+  if (tripRunning && busId) {
+    setStatus("Trip active", "Waiting for GPS", "This trip is already running. Stop it before starting another.");
   }
   start?.addEventListener("click", startTrip);
   stop?.addEventListener("click", stopTrip);
 }
 async function initAdmin() {
-  const m = baseMap("adminMap");
-  const buses = await loadBuses(),
-    routes = await loadRoutes();
-  buses.forEach((b) => {
-    if (b.latitude != null && b.longitude != null)
-      L.marker([b.latitude, b.longitude], { icon: mapIcon("bus") })
-        .addTo(m)
-        .bindPopup(b.number);
+  const map = baseMap("adminMap"), buses = await loadBuses(), routes = await loadRoutes(), markers = {};
+  buses.forEach((bus) => addBusMarker(map, bus, markers));
+  routes.forEach((route) => {
+    if (route.stops.length > 1) L.polyline(route.stops.map((stop) => [stop.latitude, stop.longitude]),
+      { color: "#2588e8", weight: 3, opacity: .6 }).addTo(map);
   });
-  routes.forEach((r) => {
-    if (r.stops.length)
-      L.polyline(
-        r.stops.map((s) => [s.latitude, s.longitude]),
-        { color: "#2588e8", weight: 3, opacity: 0.6 },
-      ).addTo(m);
-  });
-  const dialog = document.querySelector("#busDialog"),
-    form = document.querySelector("#busForm");
+  const dialog = document.querySelector("#busDialog"), form = document.querySelector("#busForm");
   document.querySelector("#addBusBtn")?.addEventListener("click", () => {
-    form.reset();
-    document.querySelector("#busDialogTitle").textContent = "Add bus";
-    dialog.showModal();
+    form.reset(); form.elements.id.value = ""; document.querySelector("#busDialogTitle").textContent = "Add bus"; dialog.showModal();
   });
-  document.querySelectorAll(".bus-edit").forEach((b) =>
-    b.addEventListener("click", () => {
-      document.querySelector("#busDialogTitle").textContent = "Edit bus";
-      form.elements.id.value = b.dataset.id;
-      dialog.showModal();
-    }),
-  );
-  document.querySelectorAll(".bus-delete").forEach((b) =>
-    b.addEventListener("click", async () => {
-      if (confirm("Delete this bus?")) {
-        await getJSON("/api/admin/buses", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: b.dataset.id }),
-        });
-        location.reload();
-      }
-    }),
-  );
-  document.querySelector("#saveBus")?.addEventListener("click", async (e) => {
-    e.preventDefault();
-    const data = Object.fromEntries(new FormData(form));
-    const method = data.id ? "PUT" : "POST";
-    await getJSON("/api/admin/buses", {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    })
-      .then(() => location.reload())
-      .catch((err) => alert(err.message));
+  document.querySelectorAll(".bus-edit").forEach((button) => button.addEventListener("click", () => {
+    form.elements.id.value = button.dataset.id; form.elements.number.value = button.dataset.number || "";
+    form.elements.name.value = button.dataset.name || ""; form.elements.capacity.value = button.dataset.capacity || 40;
+    form.elements.route_id.value = button.dataset.routeId || "";
+    document.querySelector("#busDialogTitle").textContent = "Edit bus"; dialog.showModal();
+  }));
+  document.querySelectorAll(".bus-delete").forEach((button) => button.addEventListener("click", async () => {
+    if (!window.confirm("Delete this bus? Related records may prevent deletion.")) return;
+    try { await getJSON("/api/admin/buses", { method: "DELETE", body: JSON.stringify({ id: button.dataset.id }) }); location.reload(); }
+    catch (error) { showToast(error.message, "error"); }
+  }));
+  document.querySelector("#saveBus")?.addEventListener("click", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form)), method = data.id ? "PUT" : "POST";
+    try { await getJSON("/api/admin/buses", { method, body: JSON.stringify(data) }); location.reload(); }
+    catch (error) { showToast(error.message, "error"); }
   });
 }

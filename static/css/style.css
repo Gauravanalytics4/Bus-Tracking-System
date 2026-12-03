@@ -2,3 +2,38 @@
 
 /* Map fallback and reliability */
 .map-loading-fallback{background:linear-gradient(145deg,#edf3f8 0%,#dde8f1 50%,#edf3f8 100%)!important}.map-loading-fallback::before{content:'Loading map…';position:absolute;z-index:400;left:50%;top:50%;transform:translate(-50%,-50%);color:#7d889b;font-size:12px;font-weight:700}.main-map,.tracking-map,.routes-map,.trip-map,.admin-map,.map-preview{min-height:300px;position:relative}.leaflet-container{background:#edf3f8!important}.leaflet-tile-loaded{filter:saturate(.92)}
+
+/* Phase 6: responsive controls, accessible focus and live status feedback */
+button, input, select, textarea { font: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid rgba(37,136,232,.45); outline-offset: 2px; }
+.bus-item, .route-card { width: 100%; text-align: left; font: inherit; color: inherit; background: white; }
+.bus-item-status.stale { color: #a86d29; }
+.detail-note { font-size: 10px; line-height: 1.5; margin: 10px 0 0; overflow-wrap: anywhere; }
+.toast-region { position: fixed; z-index: 3000; top: 16px; right: 16px; display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); }
+.toast { padding: 13px 16px; border-radius: 10px; background: #142b50; color: white; box-shadow: 0 8px 28px rgba(20,43,80,.2); font-size: 13px; }
+.toast-error { background: #9f302b; }
+.toast-info { background: #245b91; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+.map-loading-fallback { background: linear-gradient(145deg,#edf3f8 0%,#dde8f1 50%,#edf3f8 100%) !important; }
+.map-loading-fallback::before { content: 'Loading map…'; position: absolute; z-index: 400; left: 50%; top: 50%; transform: translate(-50%,-50%); color: #7d889b; font-size: 12px; font-weight: 700; pointer-events: none; }
+.leaflet-container { background: #edf3f8 !important; }
+@media (max-width: 760px) {
+  .student-grid { display: flex; flex-direction: column; height: calc(100dvh - 160px); min-height: 420px; }
+  .student-grid .map-panel { flex: 1; min-height: 320px; }
+  .student-grid .bus-panel { display: block; max-height: 170px; overflow: auto; }
+  .student-grid .bus-list { flex-direction: row; overflow-x: auto; }
+  .student-grid .bus-item { min-width: 220px; }
+  .trip-card { height: auto; min-height: 540px; }
+  .trip-map { height: 330px; }
+  .trip-controls { min-height: 200px; height: auto; }
+  .gps-card { margin-bottom: 12px; }
+  .tracking-layout, .routes-layout { height: calc(100dvh - 150px); min-height: 420px; }
+  .tracking-map-wrap, .routes-map { min-height: 320px; }
+  .dashboard-header h1 { font-size: 21px; }
+  .stat-grid { gap: 8px; }
+  .stat-grid article { padding: 10px; gap: 8px; }
+  .stat-grid article strong { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
