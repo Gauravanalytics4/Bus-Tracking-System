@@ -1,23 +1,80 @@
 import os
+import secrets
 from datetime import datetime, timedelta
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, jsonify, flash, Response
+from flask_wtf.csrf import CSRFProtect
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 import requests
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_bcrypt import Bcrypt
 from flask_socketio import SocketIO, emit
+from dotenv import load_dotenv
+from math import isfinite
+from sqlalchemy import Index, text
+from sqlalchemy.exc import IntegrityError
+
+# Load local environment variables when a developer has a .env file.
+load_dotenv()
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-change-this-secret-key')
-app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'sqlite:///smart_bus.db')
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+if APP_ENV not in {"development", "testing", "production"}:
+    raise RuntimeError(
+        "APP_ENV must be one of: development, testing, production."
+    )
+
+secret_key = os.getenv("SECRET_KEY")
+if APP_ENV == "production":
+    if not secret_key or len(secret_key) < 32:
+        raise RuntimeError(
+            "A SECRET_KEY of at least 32 characters must be configured in production."
+        )
+elif not secret_key:
+    # A random per-process key keeps local development usable without a
+    # committed secret. Sessions will reset when the development server restarts.
+    secret_key = secrets.token_urlsafe(48)
+
+app.config["APP_ENV"] = APP_ENV
+app.config["DEBUG"] = APP_ENV == "development"
+app.config["SECRET_KEY"] = secret_key
+app.config["SESSION_COOKIE_SECURE"] = APP_ENV == "production"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["REMEMBER_COOKIE_SECURE"] = APP_ENV == "production"
+app.config["REMEMBER_COOKIE_HTTPONLY"] = True
+app.config["REMEMBER_COOKIE_SAMESITE"] = "Lax"
+app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
+    "DATABASE_URL", "sqlite:///smart_bus.db"
+)
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db = SQLAlchemy(app)
 bcrypt = Bcrypt(app)
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
-socketio = SocketIO(app, cors_allowed_origins='*')
+socket_origins = [
+    origin.strip()
+    for origin in os.getenv("SOCKETIO_CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+# None keeps Socket.IO same-origin only; configure exact trusted origins when needed.
+socketio = SocketIO(app, cors_allowed_origins=socket_origins or None)
+csrf = CSRFProtect(app)
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=[],
+    storage_uri=os.getenv("RATELIMIT_STORAGE_URI", "memory://"),
+)
+
+@socketio.on("connect")
+def authenticate_socket_connection(auth=None):
+    """Only authenticated browser sessions may subscribe to live bus updates."""
+    if not current_user.is_authenticated:
+        return False
 
 class User(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -83,6 +140,16 @@ class Trip(db.Model):
     started_at = db.Column(db.DateTime)
     ended_at = db.Column(db.DateTime)
 
+# A bus can have at most one running trip at a time. SQLite and PostgreSQL
+# support partial unique indexes; the application also checks before insert.
+Index(
+    "uq_trip_one_running_per_bus",
+    Trip.bus_id,
+    unique=True,
+    sqlite_where=text("status = 'running'"),
+    postgresql_where=text("status = 'running'"),
+)
+
 class Notification(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(120), nullable=False)
@@ -112,11 +179,79 @@ def haversine_km(lat1, lon1, lat2, lon2):
     a = sin(dlat/2)**2 + cos(p1)*cos(p2)*sin(dlon/2)**2
     return r * 2 * atan2(sqrt(a), sqrt(1-a))
 
+def request_data():
+    """Return a dictionary payload, rejecting malformed/non-object JSON."""
+    if request.is_json:
+        payload = request.get_json(silent=True)
+        return payload if isinstance(payload, dict) else None
+    return request.form.to_dict()
+
+
+def api_error(message, status):
+    return jsonify(ok=False, message=message), status
+
+
+def parse_positive_int(value, field_name):
+    if isinstance(value, bool) or value is None or str(value).strip() == "":
+        raise ValueError(f"{field_name} must be a positive integer.")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{field_name} must be a positive integer.")
+    if not isfinite(numeric) or not numeric.is_integer() or numeric <= 0:
+        raise ValueError(f"{field_name} must be a positive integer.")
+    return int(numeric)
+
+
+def parse_number(value, field_name, minimum=None, maximum=None, default=None):
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        if default is not None:
+            return default
+        raise ValueError(f"{field_name} is required.")
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a valid number.")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{field_name} must be a valid number.")
+    if not isfinite(parsed):
+        raise ValueError(f"{field_name} must be a finite number.")
+    if minimum is not None and parsed < minimum:
+        raise ValueError(f"{field_name} must be at least {minimum}.")
+    if maximum is not None and parsed > maximum:
+        raise ValueError(f"{field_name} must be at most {maximum}.")
+    return parsed
+
+
+def parse_optional_number(data, field_name, minimum=None, maximum=None, default=None):
+    if field_name not in data or data[field_name] is None or data[field_name] == "":
+        return default
+    return parse_number(data[field_name], field_name, minimum, maximum)
+
+
+def is_location_fresh(location, now=None, max_age_seconds=90):
+    """A location is fresh only when it is not future-dated and within the TTL."""
+    if location is None or location.timestamp is None:
+        return False
+    age = (now or datetime.utcnow()) - location.timestamp
+    return timedelta(0) <= age <= timedelta(seconds=max_age_seconds)
+
+
+def driver_for_bus(bus_id):
+    """Return the current driver's profile only when assigned to this bus."""
+    if current_user.role == "admin":
+        return None
+    driver = Driver.query.filter_by(user_id=current_user.id).first()
+    if not driver or driver.bus_id != bus_id:
+        return False
+    return driver
+
 @app.route('/')
 def home():
     return render_template('home.html')
 
 @app.route('/login', methods=['GET', 'POST'])
+@limiter.limit("5 per minute", methods=["POST"])
 def login():
     if request.method == 'POST':
         data = request.get_json(silent=True) or request.form
@@ -134,6 +269,7 @@ def login():
     return render_template('login.html')
 
 @app.route('/register', methods=['GET', 'POST'])
+@limiter.limit("3 per hour", methods=["POST"])
 def register():
     if request.method == 'POST':
         data = request.get_json(silent=True) or request.form
@@ -198,12 +334,31 @@ def admin_dashboard():
 
 @app.route('/api/buses')
 def api_buses():
-    output=[]
+    output = []
     for bus in Bus.query.all():
-        loc = GPSLocation.query.filter_by(bus_id=bus.id).order_by(GPSLocation.timestamp.desc()).first()
+        loc = (
+            GPSLocation.query.filter_by(bus_id=bus.id)
+            .order_by(GPSLocation.timestamp.desc(), GPSLocation.id.desc())
+            .first()
+        )
         route = db.session.get(Route, bus.route_id) if bus.route_id else None
-        is_recent = loc and (datetime.utcnow()-loc.timestamp).total_seconds() < 90
-        output.append({'id':bus.id,'number':bus.number,'name':bus.name,'capacity':bus.capacity,'status':'running' if is_recent and bus.status=='running' else 'offline','route_id':bus.route_id,'route_name':route.name if route else 'Not assigned','latitude':loc.latitude if loc else None,'longitude':loc.longitude if loc else None,'accuracy':loc.accuracy if loc else None,'speed':loc.speed if loc else None,'last_seen':loc.timestamp.isoformat()+'Z' if loc else None})
+        fresh = is_location_fresh(loc)
+        output.append({
+            'id': bus.id,
+            'number': bus.number,
+            'name': bus.name,
+            'capacity': bus.capacity,
+            'status': 'running' if fresh and bus.status == 'running' else 'offline',
+            'route_id': bus.route_id,
+            'route_name': route.name if route else 'Not assigned',
+            # Keep last-known coordinates visible, but always expose freshness via status/last_seen.
+            'latitude': loc.latitude if loc else None,
+            'longitude': loc.longitude if loc else None,
+            'accuracy': loc.accuracy if loc else None,
+            'speed': loc.speed if loc else None,
+            'last_seen': loc.timestamp.isoformat() + 'Z' if loc else None,
+            'location_fresh': bool(fresh),
+        })
     return jsonify(output)
 
 @app.route('/api/routes')
@@ -220,105 +375,317 @@ def api_routes():
 
 @app.route('/api/buses/<int:bus_id>/eta')
 def api_eta(bus_id):
-    bus=db.session.get(Bus,bus_id)
-    if not bus: return jsonify(ok=False,message='Bus not found'),404
-    loc=GPSLocation.query.filter_by(bus_id=bus_id).order_by(GPSLocation.timestamp.desc()).first()
-    if not loc: return jsonify(ok=True,unavailable=True,message='Location unavailable')
-    route=db.session.get(Route,bus.route_id) if bus.route_id else None
-    next_stop=None
+    bus = db.session.get(Bus, bus_id)
+    if not bus:
+        return api_error('Bus not found', 404)
+
+    loc = (
+        GPSLocation.query.filter_by(bus_id=bus_id)
+        .order_by(GPSLocation.timestamp.desc(), GPSLocation.id.desc())
+        .first()
+    )
+    if not loc:
+        return jsonify(ok=True, unavailable=True, message='Location unavailable')
+    if not is_location_fresh(loc):
+        return jsonify(
+            ok=True,
+            unavailable=True,
+            message='Location data is stale',
+            last_seen=loc.timestamp.isoformat() + 'Z',
+        )
+
+    route = db.session.get(Route, bus.route_id) if bus.route_id else None
+    next_stop = None
     if route:
-        r_stops=RouteStop.query.filter_by(route_id=route.id).order_by(RouteStop.stop_order).all()
-        for rs in r_stops:
-            stop=db.session.get(BusStop,rs.stop_id)
-            distance=haversine_km(loc.latitude,loc.longitude,stop.latitude,stop.longitude)
-            if not next_stop or distance<next_stop['distance_km']: next_stop={'name':stop.name,'distance_km':round(distance,2)}
-    speed=loc.speed or 20
-    eta_minutes=round((next_stop['distance_km']/max(speed,5))*60) if next_stop else None
-    return jsonify(ok=True,unavailable=False,next_stop=next_stop,eta_minutes=eta_minutes,estimate=True)
+        route_stops = (
+            RouteStop.query.filter_by(route_id=route.id)
+            .order_by(RouteStop.stop_order)
+            .all()
+        )
+        for route_stop in route_stops:
+            stop = db.session.get(BusStop, route_stop.stop_id)
+            if not stop:
+                continue
+            distance = haversine_km(
+                loc.latitude, loc.longitude, stop.latitude, stop.longitude
+            )
+            if next_stop is None or distance < next_stop['distance_km']:
+                next_stop = {'name': stop.name, 'distance_km': round(distance, 2)}
+
+    speed = loc.speed if loc.speed is not None and loc.speed > 0 else 20
+    eta_minutes = (
+        round((next_stop['distance_km'] / max(speed, 5)) * 60)
+        if next_stop else None
+    )
+    return jsonify(
+        ok=True, unavailable=False, next_stop=next_stop,
+        eta_minutes=eta_minutes, estimate=True,
+    )
 
 @app.route('/api/trips/start', methods=['POST'])
 @login_required
 @role_required('driver','admin')
 def start_trip():
-    data=request.get_json(silent=True) or request.form
-    bus_id=int(data.get('bus_id',0))
-    bus=db.session.get(Bus,bus_id)
-    if not bus: return jsonify(ok=False,message='Assigned bus not found'),404
-    trip=Trip.query.filter_by(bus_id=bus_id,status='running').first()
-    if not trip:
-        driver=Driver.query.filter_by(user_id=current_user.id).first()
-        trip=Trip(bus_id=bus_id,driver_id=driver.id if driver else None,status='running',started_at=datetime.utcnow())
-        db.session.add(trip)
-    bus.status='running'; db.session.commit()
-    return jsonify(ok=True,trip_id=trip.id)
+    data = request_data()
+    if data is None:
+        return api_error('Request body must be a valid JSON object or form data', 400)
+    try:
+        bus_id = parse_positive_int(data.get('bus_id'), 'bus_id')
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+
+    bus = db.session.get(Bus, bus_id)
+    if not bus:
+        return api_error('Bus not found', 404)
+
+    driver = driver_for_bus(bus_id)
+    if driver is False:
+        return api_error('This bus is not assigned to you', 403)
+
+    active_trip = Trip.query.filter_by(bus_id=bus_id, status='running').first()
+    if active_trip:
+        return api_error('This bus already has an active trip', 409)
+
+    trip = Trip(
+        bus_id=bus_id,
+        driver_id=driver.id if driver else None,
+        status='running',
+        started_at=datetime.utcnow(),
+    )
+    db.session.add(trip)
+    bus.status = 'running'
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return api_error('This bus already has an active trip', 409)
+    return jsonify(ok=True, trip_id=trip.id), 201
+
 
 @app.route('/api/trips/stop', methods=['POST'])
 @login_required
 @role_required('driver','admin')
 def stop_trip():
-    data=request.get_json(silent=True) or request.form
-    bus=db.session.get(Bus,int(data.get('bus_id',0)))
-    if not bus: return jsonify(ok=False,message='Bus not found'),404
-    trip=Trip.query.filter_by(bus_id=bus.id,status='running').first()
-    if trip:
-        trip.status='completed'; trip.ended_at=datetime.utcnow()
-    bus.status='offline'; db.session.commit()
-    return jsonify(ok=True)
+    data = request_data()
+    if data is None:
+        return api_error('Request body must be a valid JSON object or form data', 400)
+    try:
+        bus_id = parse_positive_int(data.get('bus_id'), 'bus_id')
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+
+    bus = db.session.get(Bus, bus_id)
+    if not bus:
+        return api_error('Bus not found', 404)
+
+    driver = driver_for_bus(bus_id)
+    if driver is False:
+        return api_error('This bus is not assigned to you', 403)
+
+    trip = (
+        Trip.query.filter_by(bus_id=bus_id, status='running')
+        .order_by(Trip.started_at.desc(), Trip.id.desc())
+        .first()
+    )
+    if not trip:
+        return api_error('No active trip exists for this bus', 409)
+
+    trip.status = 'completed'
+    trip.ended_at = datetime.utcnow()
+    bus.status = 'offline'
+    db.session.commit()
+    return jsonify(ok=True, trip_id=trip.id, status=trip.status)
+
 
 @app.route('/api/location', methods=['POST'])
 @login_required
 @role_required('driver','admin')
 def update_location():
-    data=request.get_json(silent=True) or {}
-    bus_id=int(data.get('bus_id',0)); lat=float(data.get('latitude',0)); lng=float(data.get('longitude',0)); accuracy=float(data.get('accuracy',9999))
-    if not (-90 <= lat <= 90 and -180 <= lng <= 180) or lat==0 or lng==0:
-        return jsonify(ok=False,message='Invalid GPS coordinates'),400
-    if accuracy > 100:
-        return jsonify(ok=False,message='GPS accuracy too low'),422
-    bus=db.session.get(Bus,bus_id)
-    if not bus: return jsonify(ok=False,message='Bus not found'),404
-    if current_user.role=='driver':
-        driver=Driver.query.filter_by(user_id=current_user.id).first()
-        if not driver or driver.bus_id != bus_id: return jsonify(ok=False,message='This bus is not assigned to you'),403
-    speed=data.get('speed')
-    loc=GPSLocation(bus_id=bus_id,latitude=lat,longitude=lng,accuracy=accuracy,speed=float(speed) if speed is not None and float(speed)>=0 else None,timestamp=datetime.utcnow())
-    db.session.add(loc); bus.status='running'; db.session.commit()
-    payload={'bus_id':bus_id,'number':bus.number,'latitude':lat,'longitude':lng,'accuracy':accuracy,'speed':speed,'timestamp':loc.timestamp.isoformat()+'Z'}
-    socketio.emit('bus_location',payload,broadcast=True)
-    return jsonify(ok=True)
+    data = request_data()
+    if data is None:
+        return api_error('Request body must be a valid JSON object or form data', 400)
+
+    try:
+        bus_id = parse_positive_int(data.get('bus_id'), 'bus_id')
+        latitude = parse_number(data.get('latitude'), 'latitude', -90, 90)
+        longitude = parse_number(data.get('longitude'), 'longitude', -180, 180)
+        accuracy = parse_number(data.get('accuracy'), 'accuracy', 0, 100)
+        speed = parse_optional_number(data, 'speed', minimum=0)
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+
+    bus = db.session.get(Bus, bus_id)
+    if not bus:
+        return api_error('Bus not found', 404)
+
+    driver = driver_for_bus(bus_id)
+    if driver is False:
+        return api_error('This bus is not assigned to you', 403)
+
+    active_trip = Trip.query.filter_by(bus_id=bus_id, status='running').first()
+    if not active_trip:
+        return api_error('Start a trip before submitting GPS updates', 409)
+
+    location = GPSLocation(
+        bus_id=bus_id,
+        latitude=latitude,
+        longitude=longitude,
+        accuracy=accuracy,
+        speed=speed,
+        timestamp=datetime.utcnow(),
+    )
+    db.session.add(location)
+    bus.status = 'running'
+    db.session.commit()
+
+    payload = {
+        'bus_id': bus_id,
+        'number': bus.number,
+        'latitude': latitude,
+        'longitude': longitude,
+        'accuracy': accuracy,
+        'speed': speed,
+        'timestamp': location.timestamp.isoformat() + 'Z',
+    }
+    socketio.emit('bus_location', payload, broadcast=True)
+    return jsonify(ok=True, location_id=location.id), 201
+
 
 @app.route('/api/admin/buses', methods=['POST','PUT','DELETE'])
 @login_required
 @role_required('admin')
 def manage_bus():
-    data=request.get_json(silent=True) or request.form
-    if request.method=='DELETE':
-        bus=db.session.get(Bus,int(data.get('id',0))); 
-        if bus: db.session.delete(bus); db.session.commit()
-        return jsonify(ok=True)
-    if request.method=='PUT':
-        bus=db.session.get(Bus,int(data.get('id',0)))
-        if not bus: return jsonify(ok=False,message='Bus not found'),404
+    data = request_data()
+    if data is None:
+        return api_error('Request body must be a valid JSON object or form data', 400)
+
+    if request.method in {'PUT', 'DELETE'}:
+        try:
+            bus_id = parse_positive_int(data.get('id'), 'id')
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+        bus = db.session.get(Bus, bus_id)
+        if not bus:
+            return api_error('Bus not found', 404)
     else:
-        bus=Bus(); db.session.add(bus)
-    bus.number=data.get('number',bus.number); bus.name=data.get('name',bus.name); bus.capacity=int(data.get('capacity',bus.capacity or 40)); bus.route_id=int(data.get('route_id')) if data.get('route_id') else bus.route_id
-    db.session.commit(); return jsonify(ok=True)
+        bus = Bus()
+
+    if request.method == 'DELETE':
+        try:
+            db.session.delete(bus)
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return api_error('Bus cannot be deleted while related records exist', 409)
+        return jsonify(ok=True)
+
+    if request.method == 'POST' or 'number' in data:
+        number = str(data.get('number', '')).strip()
+        if not number or len(number) > 30:
+            return api_error('number is required and must be at most 30 characters', 400)
+        bus.number = number
+    if 'name' in data:
+        name = str(data.get('name') or '').strip()
+        if len(name) > 120:
+            return api_error('name must be at most 120 characters', 400)
+        bus.name = name or None
+    if request.method == 'POST' or 'capacity' in data:
+        try:
+            capacity = parse_number(data.get('capacity'), 'capacity', 1, 200)
+            if not capacity.is_integer():
+                raise ValueError('capacity must be a whole number between 1 and 200.')
+            bus.capacity = int(capacity)
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+    if 'route_id' in data:
+        if data['route_id'] in (None, ''):
+            bus.route_id = None
+        else:
+            try:
+                route_id = parse_positive_int(data['route_id'], 'route_id')
+            except ValueError as exc:
+                return api_error(str(exc), 400)
+            if not db.session.get(Route, route_id):
+                return api_error('Route not found', 404)
+            bus.route_id = route_id
+
+    if request.method == 'POST':
+        db.session.add(bus)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return api_error('A bus with this number already exists or the data conflicts with related records', 409)
+    return jsonify(ok=True, bus_id=bus.id), (201 if request.method == 'POST' else 200)
+
 
 @app.route('/api/admin/routes', methods=['POST','PUT','DELETE'])
 @login_required
 @role_required('admin')
 def manage_route():
-    data=request.get_json(silent=True) or request.form
-    if request.method=='DELETE':
-        route=db.session.get(Route,int(data.get('id',0)))
-        if route: db.session.delete(route); db.session.commit()
+    data = request_data()
+    if data is None:
+        return api_error('Request body must be a valid JSON object or form data', 400)
+
+    if request.method in {'PUT', 'DELETE'}:
+        try:
+            route_id = parse_positive_int(data.get('id'), 'id')
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+        route = db.session.get(Route, route_id)
+        if not route:
+            return api_error('Route not found', 404)
+    else:
+        route = Route()
+
+    if request.method == 'DELETE':
+        try:
+            db.session.delete(route)
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return api_error('Route cannot be deleted while buses or route stops reference it', 409)
         return jsonify(ok=True)
-    if request.method=='PUT': route=db.session.get(Route,int(data.get('id',0)))
-    else: route=Route(); db.session.add(route)
-    if not route: return jsonify(ok=False,message='Route not found'),404
-    route.name=data.get('name',route.name); route.start_point=data.get('start_point',route.start_point); route.destination=data.get('destination',route.destination)
-    route.distance_km=float(data.get('distance_km',route.distance_km or 0)); route.estimated_minutes=int(data.get('estimated_minutes',route.estimated_minutes or 0))
-    db.session.commit(); return jsonify(ok=True)
+
+    fields = (
+        ('name', 120),
+        ('start_point', 120),
+        ('destination', 120),
+    )
+    for field, max_length in fields:
+        if request.method == 'POST' or field in data:
+            value = str(data.get(field, '')).strip()
+            if not value or len(value) > max_length:
+                return api_error(f'{field} is required and must be at most {max_length} characters', 400)
+            setattr(route, field, value)
+
+    if request.method == 'POST' or 'distance_km' in data:
+        try:
+            route.distance_km = parse_number(
+                data.get('distance_km', 0), 'distance_km', minimum=0
+            )
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+    if request.method == 'POST' or 'estimated_minutes' in data:
+        try:
+            minutes = parse_number(
+                data.get('estimated_minutes', 0), 'estimated_minutes', minimum=0
+            )
+            if not minutes.is_integer():
+                raise ValueError('estimated_minutes must be a whole number.')
+            route.estimated_minutes = int(minutes)
+        except ValueError as exc:
+            return api_error(str(exc), 400)
+
+    if request.method == 'POST':
+        db.session.add(route)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return api_error('Route data conflicts with existing records', 409)
+    return jsonify(ok=True, route_id=route.id), (201 if request.method == 'POST' else 200)
+
 
 def seed_data():
     if User.query.count(): return
@@ -343,4 +710,11 @@ def seed_data():
 if __name__=='__main__':
     with app.app_context():
         db.create_all(); seed_data()
-    socketio.run(app,host='0.0.0.0',port=5000,debug=True,allow_unsafe_werkzeug=True)
+    socketio.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "5000")),
+        debug=app.config["DEBUG"],
+        # Werkzeug's development server is intentionally not permitted in production.
+        allow_unsafe_werkzeug=APP_ENV != "production",
+    )
