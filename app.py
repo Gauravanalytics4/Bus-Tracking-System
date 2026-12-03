@@ -144,6 +144,15 @@ def haversine_km(lat1, lon1, lat2, lon2):
     a = sin(dlat/2)**2 + cos(p1)*cos(p2)*sin(dlon/2)**2
     return r * 2 * atan2(sqrt(a), sqrt(1-a))
 
+def driver_for_bus(bus_id):
+    """Return the current driver's profile only when assigned to this bus."""
+    if current_user.role == "admin":
+        return None
+    driver = Driver.query.filter_by(user_id=current_user.id).first()
+    if not driver or driver.bus_id != bus_id:
+        return False
+    return driver
+
 @app.route('/')
 def home():
     return render_template('home.html')
@@ -275,10 +284,12 @@ def start_trip():
     data=request.get_json(silent=True) or request.form
     bus_id=int(data.get('bus_id',0))
     bus=db.session.get(Bus,bus_id)
-    if not bus: return jsonify(ok=False,message='Assigned bus not found'),404
+    if not bus: return jsonify(ok=False,message='Bus not found'),404
+    driver = driver_for_bus(bus_id)
+    if driver is False:
+        return jsonify(ok=False,message='This bus is not assigned to you'),403
     trip=Trip.query.filter_by(bus_id=bus_id,status='running').first()
     if not trip:
-        driver=Driver.query.filter_by(user_id=current_user.id).first()
         trip=Trip(bus_id=bus_id,driver_id=driver.id if driver else None,status='running',started_at=datetime.utcnow())
         db.session.add(trip)
     bus.status='running'; db.session.commit()
@@ -291,6 +302,9 @@ def stop_trip():
     data=request.get_json(silent=True) or request.form
     bus=db.session.get(Bus,int(data.get('bus_id',0)))
     if not bus: return jsonify(ok=False,message='Bus not found'),404
+    driver = driver_for_bus(bus.id)
+    if driver is False:
+        return jsonify(ok=False,message='This bus is not assigned to you'),403
     trip=Trip.query.filter_by(bus_id=bus.id,status='running').first()
     if trip:
         trip.status='completed'; trip.ended_at=datetime.utcnow()
