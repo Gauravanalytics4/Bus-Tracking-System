@@ -109,10 +109,10 @@ sequenceDiagram
 
     Driver->>Browser: Start trip
     Browser->>Flask: POST /api/trips/start (bus_id)
-    Flask->>DB: Verify assignment; create running trip
+    Flask->>DB: Verify assignment and create running trip
     DB-->>Flask: Commit
     Flask-->>Browser: Trip started
-    Browser->>Browser: Request GPS permission; watchPosition()
+    Browser->>Browser: Request GPS permission and start watchPosition()
     loop While trip is active and GPS reports a position
         Browser->>Flask: POST /api/location (coordinates, accuracy, speed)
         Flask->>DB: Validate and store GPS observation
