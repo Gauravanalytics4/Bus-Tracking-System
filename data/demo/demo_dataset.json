@@ -1,0 +1,151 @@
+{
+  "dataset": "synthetic-bus-tracking-demo-v1",
+  "disclaimer": "Fictional demonstration data only. Coordinates are sample locations in Kanpur, India; no real bus or passenger data.",
+  "routes": [
+    {
+      "code": "RTE-KNP-01",
+      "name": "Kanpur Central Campus Loop",
+      "start_point": "Kanpur Central",
+      "destination": "Chakeri Airport",
+      "distance_km": 17.8,
+      "estimated_minutes": 48
+    },
+    {
+      "code": "RTE-KNP-02",
+      "name": "University City Connector",
+      "start_point": "Kanpur University",
+      "destination": "Rawatpur",
+      "distance_km": 11.4,
+      "estimated_minutes": 36
+    }
+  ],
+  "stops": [
+    {
+      "code": "ST-001",
+      "name": "Kanpur Central",
+      "latitude": 26.4499,
+      "longitude": 80.3319
+    },
+    {
+      "code": "ST-002",
+      "name": "Phool Bagh",
+      "latitude": 26.4682,
+      "longitude": 80.3509
+    },
+    {
+      "code": "ST-003",
+      "name": "Rawatpur",
+      "latitude": 26.4897,
+      "longitude": 80.2852
+    },
+    {
+      "code": "ST-004",
+      "name": "Kanpur University",
+      "latitude": 26.503,
+      "longitude": 80.272
+    },
+    {
+      "code": "ST-005",
+      "name": "Chakeri Airport",
+      "latitude": 26.4042,
+      "longitude": 80.4101
+    },
+    {
+      "code": "ST-006",
+      "name": "Swaroop Nagar",
+      "latitude": 26.482,
+      "longitude": 80.316
+    }
+  ],
+  "route_stops": [
+    {
+      "route_code": "RTE-KNP-01",
+      "stop_code": "ST-001",
+      "stop_order": 1
+    },
+    {
+      "route_code": "RTE-KNP-01",
+      "stop_code": "ST-002",
+      "stop_order": 2
+    },
+    {
+      "route_code": "RTE-KNP-01",
+      "stop_code": "ST-006",
+      "stop_order": 3
+    },
+    {
+      "route_code": "RTE-KNP-01",
+      "stop_code": "ST-005",
+      "stop_order": 4
+    },
+    {
+      "route_code": "RTE-KNP-02",
+      "stop_code": "ST-004",
+      "stop_order": 1
+    },
+    {
+      "route_code": "RTE-KNP-02",
+      "stop_code": "ST-003",
+      "stop_order": 2
+    },
+    {
+      "route_code": "RTE-KNP-02",
+      "stop_code": "ST-006",
+      "stop_order": 3
+    }
+  ],
+  "buses": [
+    {
+      "number": "DEMO-101",
+      "name": "Central Campus Shuttle",
+      "capacity": 40,
+      "route_code": "RTE-KNP-01"
+    },
+    {
+      "number": "DEMO-102",
+      "name": "University Connector",
+      "capacity": 35,
+      "route_code": "RTE-KNP-02"
+    },
+    {
+      "number": "DEMO-103",
+      "name": "Airport Express Demo",
+      "capacity": 45,
+      "route_code": "RTE-KNP-01"
+    }
+  ],
+  "gps_locations": [
+    {
+      "bus_number": "DEMO-101",
+      "latitude": 26.4682,
+      "longitude": 80.3509,
+      "accuracy_m": 8,
+      "speed_mps": 6.4,
+      "age_seconds": 20
+    },
+    {
+      "bus_number": "DEMO-101",
+      "latitude": 26.466,
+      "longitude": 80.347,
+      "accuracy_m": 9,
+      "speed_mps": 6.1,
+      "age_seconds": 50
+    },
+    {
+      "bus_number": "DEMO-102",
+      "latitude": 26.4897,
+      "longitude": 80.2852,
+      "accuracy_m": 7,
+      "speed_mps": 4.8,
+      "age_seconds": 35
+    },
+    {
+      "bus_number": "DEMO-103",
+      "latitude": 26.455,
+      "longitude": 80.337,
+      "accuracy_m": 11,
+      "speed_mps": 5.5,
+      "age_seconds": 15
+    }
+  ]
+}

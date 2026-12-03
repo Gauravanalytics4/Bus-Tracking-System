@@ -7,3 +7,4 @@ python-dotenv==1.1.1
 simple-websocket==1.1.0
 Flask-WTF==1.2.2
 Flask-Limiter==3.12
+Flask-Migrate==4.1.0

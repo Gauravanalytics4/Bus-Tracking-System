@@ -14,6 +14,7 @@ from flask_socketio import SocketIO, emit
 from dotenv import load_dotenv
 from math import isfinite, radians, cos
 from sqlalchemy import Index, text
+from flask_migrate import Migrate
 from sqlalchemy.exc import IntegrityError
 
 # Load local environment variables when a developer has a .env file.
@@ -50,8 +51,10 @@ app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
     "DATABASE_URL", "sqlite:///smart_bus.db"
 )
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True, "pool_recycle": 1800}
 
 db = SQLAlchemy(app)
+migrate = Migrate(app, db, compare_type=True)
 bcrypt = Bcrypt(app)
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
@@ -118,12 +121,14 @@ class BusStop(db.Model):
     longitude = db.Column(db.Float, nullable=False)
 
 class RouteStop(db.Model):
+    __table_args__ = (db.UniqueConstraint('route_id', 'stop_order', name='uq_route_stop_order'), db.UniqueConstraint('route_id', 'stop_id', name='uq_route_stop_pair'))
     id = db.Column(db.Integer, primary_key=True)
     route_id = db.Column(db.Integer, db.ForeignKey('route.id'), nullable=False)
     stop_id = db.Column(db.Integer, db.ForeignKey('bus_stop.id'), nullable=False)
     stop_order = db.Column(db.Integer, nullable=False)
 
 class GPSLocation(db.Model):
+    __table_args__ = (Index('ix_gps_bus_timestamp_id', 'bus_id', 'timestamp', 'id'),)
     id = db.Column(db.Integer, primary_key=True)
     bus_id = db.Column(db.Integer, db.ForeignKey('bus.id'), nullable=False)
     latitude = db.Column(db.Float, nullable=False)
@@ -133,6 +138,7 @@ class GPSLocation(db.Model):
     timestamp = db.Column(db.DateTime, default=datetime.utcnow)
 
 class Trip(db.Model):
+    __table_args__ = (Index('ix_trip_bus_status_started', 'bus_id', 'status', 'started_at'),)
     id = db.Column(db.Integer, primary_key=True)
     bus_id = db.Column(db.Integer, db.ForeignKey('bus.id'), nullable=False)
     driver_id = db.Column(db.Integer, db.ForeignKey('driver.id'))
@@ -761,29 +767,9 @@ def manage_route():
     return jsonify(ok=True, route_id=route.id), (201 if request.method == 'POST' else 200)
 
 
-def seed_data():
-    if User.query.count(): return
-    admin=User(name='Administrator',email='admin@kit.edu',password_hash=bcrypt.generate_password_hash('admin123').decode(),role='admin')
-    student=User(name='Demo Student',email='student@kit.edu',password_hash=bcrypt.generate_password_hash('student123').decode(),role='student')
-    driver=User(name='Rajesh Kumar',email='driver@kit.edu',password_hash=bcrypt.generate_password_hash('driver123').decode(),role='driver')
-    db.session.add_all([admin,student,driver]); db.session.flush()
-    db.session.add(Student(user_id=student.id,roll_number='KIT2026-101'))
-    route=Route(name='Campus Main Route',start_point='Kashi Institute of Technology',destination='Varanasi Cantt',distance_km=18.6,estimated_minutes=55)
-    db.session.add(route); db.session.flush()
-    stop_names=['Kashi Institute of Technology','Lanka','BHU Gate','Assi','Godowlia','Varanasi Cantt']
-    coords=[(25.3356,82.9976),(25.2827,82.9995),(25.2707,82.9917),(25.2878,82.9960),(25.3175,82.9737),(25.3274,82.9614)]
-    stops=[]
-    for i,(name,(lat,lng)) in enumerate(zip(stop_names,coords),1):
-        stop=BusStop(name=name,latitude=lat,longitude=lng); db.session.add(stop); db.session.flush(); stops.append(stop)
-        db.session.add(RouteStop(route_id=route.id,stop_id=stop.id,stop_order=i))
-    buses=[Bus(number='BUS-101',name='Campus Express',capacity=45,status='offline',route_id=route.id),Bus(number='BUS-102',name='City Connector',capacity=40,status='offline',route_id=route.id),Bus(number='BUS-103',name='Evening Shuttle',capacity=38,status='offline',route_id=route.id)]
-    db.session.add_all(buses); db.session.flush()
-    db.session.add(Driver(user_id=driver.id,phone='+91 98765 43210',bus_id=buses[0].id))
-    db.session.commit()
+# Use Flask-Migrate for schema changes: flask --app app db upgrade.
 
 if __name__=='__main__':
-    with app.app_context():
-        db.create_all(); seed_data()
     socketio.run(
         app,
         host="0.0.0.0",
