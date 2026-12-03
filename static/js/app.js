@@ -96,8 +96,14 @@ function baseMap(id, center = [25.2878, 82.996]) {
   window.addEventListener("resize", () => m.invalidateSize(false));
   return m;
 }
-async function getJSON(url, options) {
-  const r = await fetch(url, options);
+async function getJSON(url, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (!["GET", "HEAD", "OPTIONS", "TRACE"].includes(method)) {
+    const token = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (token) headers.set("X-CSRFToken", token);
+  }
+  const r = await fetch(url, { ...options, method, headers });
   const d = await r.json();
   if (!r.ok) throw new Error(d.message || "Request failed");
   return d;
