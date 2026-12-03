@@ -1,9 +1,10 @@
 from logging.config import fileConfig
+import os
 from alembic import context
 from flask import current_app
 
 config = context.config
-if config.config_file_name:
+if config.config_file_name and os.path.exists(config.config_file_name):
     fileConfig(config.config_file_name)
 db = current_app.extensions["migrate"].db
 target_metadata = db.metadata

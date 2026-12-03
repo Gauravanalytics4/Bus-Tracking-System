@@ -52,3 +52,13 @@ This is an approximate stop-to-stop route-shape estimate, not turn-by-turn road 
 - New databases use `flask --app app db upgrade`.
 - SQLite backups: `python scripts/backup_database.py backups/smart_bus.sqlite`. For PostgreSQL, use `pg_dump` and test restores.
 - Synthetic demo seeding is blocked in production and creates no user accounts or passwords.
+
+
+## Phase 5 operational safeguards
+
+- `GET /health` is a lightweight readiness endpoint. It returns only service/database availability and never exposes connection strings or internal exception details.
+- Every response includes an `X-Request-ID` for support correlation. Request logs record method, path, status and request ID, not query strings or request bodies.
+- Responses include anti-sniffing, clickjacking, referrer and browser permissions headers. HSTS is enabled only in production, where HTTPS must terminate correctly.
+- Unexpected API exceptions return a generic JSON error and request ID; detailed exception information is written to server logs.
+- Automated tests use an isolated in-memory SQLite database and disable CSRF only in test configuration. Production CSRF protection remains enabled.
+- CI uses GitHub Actions with Python and SQLite. Docker is not required.
